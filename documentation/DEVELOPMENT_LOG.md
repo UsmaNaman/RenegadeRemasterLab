@@ -2,6 +2,224 @@
 
 Newest first. Each entry covers what was done, what was decided, and what is next.
 
+## 2026-12-08: battle rifle scope confirmed (owner)
+- Owner played pack v11 with a controller from the Desktop launcher (fast-math off). The battle rifle zoom looks
+  right: the scope fix (patch 0108 plus original scope masks) is confirmed by eye.
+- Reflective surfaces (cube-map reflections) also look right to the owner; no seams reported.
+- **Next:** publish v0.1.0a4 (version bumped, CHANGELOG written).
+
+## 2026-11-26: v11 spot check on Outskirts (lead)
+- Booted dev xemu with v11 via `h2.sh` (keyboard config, `-snapshot`) and resumed the owner's save: Outskirts
+  (03a), mid-firefight. Pack loaded (79,505 textures); no errors in the log. Frames show sharp walls, characters
+  and a clean HUD. The keyboard zoom key (21) did not register, so the scope is still unchecked by eye.
+- Coverage of the live dump: 937 dumped, 563 covered. Every DXT texture larger than 16 px is covered except one
+  32 px DXT1 cube map. The rest of the misses are render targets, placeholders of 16 px or smaller, the font cache,
+  and HUD meters and scope masks that are left original on purpose.
+- **Next:** the owner zooms the battle rifle with a controller and looks at reflective surfaces; then a4.
+
+## 2026-11-24: git tidy-up (lead)
+- `master` fast-forwarded to `codex/rrl-website` (9 commits); merged branches C20-C23 deleted; CLAUDE.md phase line
+  corrected. All tests, Ruff lint and format, and mypy pass.
+- **Next:** play varied levels on pack v11, check cube seams, then decide on a public a4.
+
+## 2026-11-22: rrl-website: local project website
+- **Site.** Added a standalone project introduction, interactive optical disc illustration, four workflow steps and a copyable quick start under `website/`.
+- **Decisions.** Static HTML, CSS and JavaScript let the owner open the site directly. The disc is generated from geometry. Project rules keep publication with the lead.
+- **Checks.** Offline dependency sync, 502 synthetic tests, Ruff lint and format, mypy, JavaScript syntax and the changed-file game-data check passed. A local browser preview confirmed the disc switch, workflow selector and quick-start copy control.
+- **Open.** Public hosting and a real-disc workflow were outside this run.
+
+## 2026-11-22: C23: README walkthrough for xemu texture packs
+- **Docs.** README walks from a registered disc through whole-game extraction, upscaling, packing, patched xemu launch and optional scene coverage. Updated the format limits and linked USAGE back to the walkthrough.
+- **Timing.** The v8 rebuild entry records 15 GB. The roughly ten minutes on an M1 Pro is the brief's estimate for packing existing PNGs. The log gives no elapsed time for that build.
+- **Checks.** Compared documented RRL commands and flags with CLI help. All 23 RRL examples parsed and all 19 shell blocks passed syntax checks. Offline dependency sync, 502 synthetic tests, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** In-game results are from the existing remaster status report. This docs run used no game data or emulator.
+
+## 2026-11-23: NFS Underground 2 (PS2) texture pack, first pass (lead)
+- Owner's PAL v2.00 disc (SLES-52725) in PCSX2 2.8.2. PCSX2's own dump (30 min of play, 1,291 textures) went
+  through `rrl upscale --pngs` (realesrgan-x4plus, 8 min) and `rrl pack pcsx2` (1,291 packed, 328 MB). No code
+  changes were needed.
+- Per-game settings (outside the repo): bundled widescreen patch, 16:9 with 4:3 FMVs, the GameDB HW fixes
+  (half-pixel offset 5, native scaling, draw buffering) written out explicitly because enabling manual fixes drops
+  them, plus round sprite (full) and align sprite.
+- Small text on loading screens keeps uneven spacing and thin neighbour-glyph bars at 3x. The font is not in the
+  dump, so this is PCSX2 upscaling, not the pack; the owner chose to leave it. Garage lighting glitch (seen before
+  the pack) not investigated; the bundled "Remove Blur/Bloom" patch is the first thing to try.
+
+## 2026-11-23: fast-math fix built into xemu (lead)
+- xemu patch 0108 (`403005b`): on macOS, `create_instance` sets `MVK_CONFIG_FAST_MATH_ENABLED=0` unless the user
+  set it. Installed as `~/Applications/xemu-vulkan-dev.app`; the previous app is kept as
+  `xemu-vulkan-dev.bak-20261123.app`. Same MoltenVK dylib (sha256 match), one rpath, valid signature.
+- Check: launched with the variable removed from the environment; the battle rifle scope draws a full circle with
+  no staircase, and the pack loads (79,505 textures).
+- Build note: `./build.sh` re-runs configure, whose venv lacks PyYAML; `PYTHONPATH` pointed at the existing
+  PyYAML in RRL's `.venv` (no install). Then `./rebuild-mac-vulkan.sh` packages the app.
+
+## 2026-11-22: battle rifle scope fixed: Metal fast-math off (lead)
+- After v11 the scope overlay was right, but the darkening around it ended in a staircase and the circle's lower
+  arc was missing. The same happened with no pack, at surface_scale 1 and on the older Vulkan build without the
+  pack patches; OpenGL drew it correctly (but has no texture-pack support). Surface traces showed no
+  scope-specific render-to-texture.
+- Cause: MoltenVK compiles Metal shaders with fast-math, which ignores the `precise` depth arithmetic xemu relies
+  on, so two passes disagree on depth and the equal-depth darkening pass fails along the near geometry.
+  `MVK_CONFIG_FAST_MATH_ENABLED=0` fixes it; `=2` (on demand) does not.
+- Cost: none measurable. 60 s at the same checkpoint, last 1800 flips: fast-math on p95 40.2 / 38.2 ms, off
+  43.8 / 38.7 ms (the first off run was an outlier; on-demand 37.3). The launcher, `h2.sh` and
+  `h2_play_session.sh` set the variable.
+
+## 2026-11-22: scope overlays kept original, pack v11 (lead)
+- The owner saw a broken battle rifle scope: dashed reticle lines and two long white streaks. Scope masks are 1 px
+  line pieces stretched into place; the upscale dashed the lines and left bright edge pixels that stretched. The
+  adapter's `NO_UPSCALE` table now covers HUD `scope_masks/`, and `pack build` skips any texture flagged
+  `upscale: skip`, so stale edited images cannot slip back in (b3fcc69).
+- `h2-all-4x-v11`: v10 minus exactly the 31 scope-mask keys; no other file changed. Launcher uses v11; v10 deleted.
+  Still to confirm by eye: a battle rifle zoom in game (the keyboard helper cannot zoom).
+
+## 2026-11-22: HUD art uncompressed, pack v10; recorder saves (lead)
+- The owner saw no gain on the grenade counters. The `grenade_bkd` bitmaps keep separate masks in separate
+  channels, and BC3 blocks smeared them into speckle around the icons. The adapter now flags 2D HUD bitmaps with
+  `pack_format: uncompressed`, and `pack build` stores them as RRT1 (b0a160a).
+- `h2-all-4x-v10`: the same 79,536 keys as v9; only 372 files changed (all HUD, BC to RRT1, +48 MB). In game the
+  speckle is gone. The digits are font-cache text and unchanged. The launcher uses v10; v9 was deleted.
+- `h2_play_session.sh` hard-coded `-snapshot`, so the owner's recorded session lost its campaign progress. It now
+  keeps saves; `SNAPSHOT=1` gives a throwaway run (f83edc0).
+- Disk tidy-up: merged worktrees C20-C23, old experiments, dumps and sessions removed.
+
+## 2026-11-22: clean rebuild, pack v9 (lead)
+- Re-extracted (operation 92 and then the final one) with the adapter's NO_UPSCALE flags. The upscale step skipped
+  the meters and the vector cubes and upscaled nothing new. The first rebuild showed that the C22 name rule
+  missed `plasma_bkd_r` and `active_camo` in HUD `meters/`; the rule now covers the whole folder (94227ca).
+- `h2-all-4x-v9` built from scratch: 79,536 keys, the same file set as v8, every size equal, and 800 random files
+  byte-identical. So v8's manual meter fix is reproduced by code. In game, v9 runs from the owner's save with a
+  clean HUD. The launcher uses v9; v8 was deleted.
+- C23 (README walkthrough for texture packs) merged after review; its injection-format claims were checked against
+  `inject.py`.
+
+## 2026-11-22: C22: adapter-owned do-not-upscale rules (lead)
+- Codex's first pass only confirmed that the brief existed, so the lead implemented it. The Halo 2 adapter's
+  `NO_UPSCALE` table flags vector cube maps and HUD meter ramps with `upscale: skip` plus `upscale_reason`.
+  `processors/upscale.py` now honours only that generic flag, with no game names left in enhancement code.
+- Tests: the flag is honoured, plus the adapter rules (both matches; a reticle, a non-HUD meter and a reflection
+  cube do not match). All checks pass. USAGE has a new section.
+
+## 2026-11-22: owner play session, unknown cubes, remaster status doc (lead)
+- Owner played 10 min of Cairo Station on v8. A scan of 31 frames (every 20 s) found no visual faults, the HUD
+  correct on every weapon included. The game audio was fine; the recording is video only, because system output
+  was not the Multi-Output Device.
+- The two cube maps unknown to RRL (x8r8g8b8, 64 and 128, one level) are vector normalisation cubes that the
+  engine builds at runtime. Correctly left as the original.
+- New `documentation/platforms/halo2_xbox_remaster.md`: what is replaced, what is deliberately left original
+  and why, and the in-game results. Brief C22 (adapter-owned skip rules) is handed to Codex.
+
+## 2026-11-21: HUD meter fix (lead, reported by owner)
+- The shield bar's right end was stair-stepped with pack v8. `shield_meter_*` (a8y8, 128x32) keeps a left-to-right
+  luminance ramp that the game thresholds against the shield level, with the shape in alpha. ESRGAN and DXT5 (about
+  6-bit colour in 4x4 blocks) bent the ramp, so whole blocks near the full end fell below the cut-off.
+- `rrl upscale` now skips `*meter*` bitmaps under `/hud/` (48 textures, 47 keys, none shared). They were removed from
+  `h2-all-4x-v8` and the v7 upscale folder. In game, the bar matches the original with a clean bevel.
+
+## 2026-11-21: widescreen check (lead)
+- The EEPROM user video flags are 0x00090000 (480p + widescreen) with a valid checksum. xemu's `auto` aspect showed
+  4:3, because Halo 2 never writes the widescreen GPIO. But a boot with an EEPROM copy that has the widescreen bit
+  cleared gives a narrower view: the widescreen-on frame stretched x1.333 matches the off frame (diff 2.61 against
+  5.86 unscaled). So Halo 2 renders true anamorphic 16:9 and the owner's forced `aspect_ratio = '16x9'` is correct.
+  Only the HUD is stretched (the reticle is 70x52), as on real hardware. No change.
+
+## 2026-11-21: text sharpness experiment, cleanup (lead)
+- Halo 2 text comes from fixed-size bitmap fonts in `maps/fonts/` (conduit-12/13/16, handel_gothic-11/13/14/24,
+  MSLCD-14, ...; a kerning table at 0x200 and then glyphs). Glyphs are copied at runtime into one 256x256 linear
+  A4R4G4B4 cache that changes every frame, so a texture pack can never key it. Larger fonts would break the layout,
+  which works in 640x480 pixel units.
+- Tried an xemu shader step that steepened the cache's alpha ramp (env `XEMU_TEXT_SHARPEN`). On Select Level, with
+  sharpening off and on, there was no visible difference: the text is already acceptable at surface_scale 3. Reverted;
+  nothing was committed to xemu. A real fix would need an engine or emulator text hook (parked).
+- Workspace cleanup: only `packs/h2-all-4x-v8`, `exports/h2-all-v8`, `exports/h2-all-esrgan4x-v7` and the Cairo dumps
+  are kept.
+
+## 2026-11-21: C21 merged, pack v8 (lead)
+- Re-extracted (operation 87); full rebuild `h2-all-4x-v8`: 79,583 keys (40,332 sub-mip), 15 GB. Launcher uses v8.
+- Cairo Station, same route, v7 then v8: covered 530/969 (55%) then 515/866 (59%). p8 202/173 covered
+  became 152/152. DXT larger than 16 px left uncovered: 37 became 0. What remains uncovered is
+  16 px or smaller placeholders, render targets, the font cache, and the vector cube (by design).
+- In the v7 dump, 66 misses were in `xemu_sub_hashes`; all 66 are in v8.
+
+## 2026-11-21: C21: pack keys for dropped top mips
+- **Code.** Extraction records candidate hashes for eligible 2D bindings starting at mip 1 or 2, including palette XOR for indexed formats. Pack build writes and counts the distinct sub-keys. Coverage finds their extracted paths. USAGE documents re-extraction and pack scaling.
+- **Decisions.** Downsample the capped base replacement with Lanczos to preserve its scale relative to the smaller guest. Renormalize resized bump maps. Lightmaps retain the uncompressed 2× cap. If a full binding and a sub-chain share a key, the full binding takes priority. Cube filenames are reserved for six-face payloads.
+- **Checks.** All 500 synthetic tests passed. Independent byte-span checks covered every prefix of a five-level DXT1 chain and two indexed chains, minimum sizes and truncated data. Pack tests checked headers, lightmap pixels, bump normals, caps, shared keys and coverage before and after building. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** The coverage gain on the Cairo Station dump awaits re-extraction and a pack rebuild.
+
+## 2026-11-21: C20 merged, pack v7 with reflections (lead)
+- Re-extracted (operation 82): 4,854 cube face artifacts, 66 distinct cubes. Upscaled only the new
+  faces (370 unique) into a hard-linked copy of the v5 output; cube-only pack `h2-cube-v7` (64 cubes,
+  264 keys, 35 MB) hard-linked into v6 as `h2-all-4x-v7` (39,251 keys). The launcher now uses v7.
+- In game (checkpoint): all 10 DXT1 cubes the game bound are replaced. Uncovered: 4 px default
+  placeholders, two 1-level x8r8g8b8 cubes RRL does not know, and the vector normalisation cube (by design).
+- Seams, measured: mean colour step across matched face edges is median 6.0/255 upscaled against
+  4.2/255 in the originals (worst: swamp 22 vs 14). Mild; not yet judged by eye on a reflective surface.
+- `rrl upscale` now skips `*vector*` cube maps. They are unit-vector lookup tables, and ESRGAN raised
+  their edge error from 0.9 to 10.7.
+
+## 2026-11-21: C20: cube map packs for reflections
+- **Code.** The Halo 2 adapter records cube keys and face indices for DXT and swizzled 32-bit environment maps. Upscaling checks face dimensions. Pack build groups PNGs by key and face, applies the size cap per face, and writes one header followed by six unpadded BC mip chains in exported order. USAGE covers re-extraction and possible edge seams.
+- **Decisions.** Each candidate hashes a contiguous prefix of the original, face-padded guest bytes. Equal spans can produce the same key. Candidate keys backed by the same six images share one encoded file. Any input face with alpha below 255 selects BC3, including when a pack-time cap is applied. Missing, unreadable or differently sized faces count as incomplete.
+- **Checks.** All 497 synthetic tests passed. Tests independently hashed a DXT1 cube with three stored levels, decoded every packed face and mip under both magic values, checked swizzled 32-bit keys, and exercised packable-only upscale, both size caps, incomplete builds and coverage. Existing uncompressed 2× lightmap checks passed. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** In-game reflection quality and seam visibility with an RRL-built cube await a visual check.
+
+## 2026-11-21: cube maps (xemu 0107), lightmap tint fix, pack v6 (lead)
+- **Unattended play.** `~/RRL-Workspace/tools/h2.sh` boots dev xemu with a keyboard-bound config copy, sends CGEvent keys, and screenshots the xemu window. Path: Start, A, A, A (Resume).
+- **xemu 0107.** Cube maps can be replaced: header plus six face-major mip chains, one array layer per face. Verified with magenta test cubes, which turned the Chief's armour pink. RRL side is brief C20 (Astra).
+- **Lightmap tint.** A/B in level (floor RGB means): original 15.2/15.8/16.3, v5 15.3/16.5/15.6, v5 without lightmaps back to B>G. Cause: DXT1 5:6:5 rounding on dark lightmaps (green tint plus speckle). `pack build` now writes p8 lightmaps RRT1 at 2x (`LIGHTMAP_SCALE`); 3.2 GB for 13,155 lightmaps.
+- **Pack v6.** v5 with the new lightmaps: 38,987 keys, floor 15.8/16.3/16.7 (balance restored). Launcher uses v6.
+- **Performance.** In level v6 vs no pack: same 30 fps cap, p95 52.5 vs 54.9 ms; stutters only during loading, in both runs. An unrelated xemu APU assert (`voice_work_schedule`) crashed one run.
+
+## 2026-11-21: packs v4 and v5, xemu patch 0106 (lead)
+- **Packs.** Lightmaps and bump maps upscaled 4x (13,846 unique, 1h45m), so pack v4 has 38,340 keys and takes 10 GB. A re-extract with C17 keys added 647 unique linear textures (HUD, scope masks, menu art), so v5 has 38,987 keys, hard-linked from v4 plus a 67 MB linear pack. The launcher uses v5.
+- **xemu 0106.** `want_pack` accepts linear textures. Rect coordinates are scaled by replacement width / guest width through `texScale`, and replaced rect textures get mipmaps.
+- **Checks.** Menu dump with v4/v5: 94/202 covered (was 77); all 17 p8 bump maps replaced. Uncovered: about 85 tiny (8x8 or smaller, single-level) DXT placeholders unknown to RRL, 19 cube maps, a few a8r8g8b8. The menu draws no HUD, so linear replacement and lightmaps still need an in-level check. Window screenshots fail while the Mac is locked.
+- **In-level check (v5, Resume checkpoint, driven unattended).** 190/336 covered. Linear a8r8g8b8 HUD 12/12 replaced, and it renders at the right size and place, so the 0106 rect scaling works. p8 lightmaps and bump maps 36/37. Uncovered: tiny DXT placeholders, 24 cube maps, 6 linear a4r4g4b4 unknown to RRL.
+- **Merged.** C17 (linear keys), C18 (`pack build --max-side/--bump-max-side`), C19 (`pack coverage`).
+
+## 2026-11-21: C17: pack keys for linear textures
+- **Code.** Extraction records one XXH3-64 key over the pitched base surface for supported linear 2D formats. ADR-0009 documents the hashed span.
+- **Decisions.** The pack writer already enforces a uniform power-of-two scale on both guest dimensions. A 3×5 guest at 4× now has a header and mip payload regression test.
+- **Checks.** All 478 synthetic tests passed with Metal available for Blender. An extracted 3×2 bitmap with nonzero row padding and trailing storage produced the expected key and passed through `upscale --packable-only`. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** Live HUD and menu replacements await the lead's xemu check.
+
+## 2026-11-21: C18: pack-time texture size caps
+- **Code.** `rrl pack build` accepts `--max-side` and `--bump-max-side`, records both in provenance, and reports successful reductions. It halves oversized replacements with Lanczos and repairs resized P8 bump normals before packing. USAGE includes a two-cap example.
+- **Decisions.** The smaller applicable cap wins. A guest larger than its cap retains native resolution. Original replacement dimensions must satisfy the existing uniform power-of-two scale rule before resizing.
+- **Checks.** All 478 synthetic tests passed, including the 2048→1024 pack header, guest floor, bump-only and combined caps, normal length, alpha, input preservation and exact uncapped fixture bytes. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** The frame-time effect of each cap on the owner's scene needs a live comparison.
+
+## 2026-11-21: C19: xemu texture pack coverage
+- **Code.** `rrl pack coverage DUMP_DIR PACK_DIR [--json]` compares distinct dump hashes with pack filenames, reports counts per NV2A format and cube/linear flags, and finds all extracted logical paths for uncovered hashes. USAGE includes a launcher example.
+- **Decisions.** The first complete row for a hash determines its group. A repeated header is accepted across captures. An unterminated final row is ignored because even a partial VRAM offset can look valid. Linear 640×480 frame copies count separately from texture coverage. Unknowns are counted per uncovered hash.
+- **Checks.** All 485 synthetic tests passed, including dump deduplication, frame copies, partial tails, numbered errors, text and JSON output, and lookup across extracted artifacts. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** Coverage of the owner's scene awaits a live dump and pack comparison.
+
+## 2026-11-20: C16: palette-aware texture packs
+- **Code.** Swizzled 2D P8 lightmaps and bump maps now record a pack key for each complete index-chain prefix, mixed with the hash of the exact 1024-byte BGRA palette. Upscaling repairs keyed bump normals before recording the enhanced artifact. The pack writer emits raw RGBA8 for bumps and keeps BC1/BC3 for lightmaps.
+- **Decisions.** Older extractions without keys keep their skip reasons until re-extraction. Identical bump and colour PNGs share backend inference. Bump metadata records the pre-fix blob so either kind can resume independently. All pack formats retain the existing mip sizing and filtering.
+- **Checks.** All 476 tests passed. Synthetic extraction and pack builds checked different palettes over the same indices, each bump mip key, optional hashing, and raw versus BC payloads. Upscale tests checked unit length, alpha and cache reuse in both processing orders. Offline dependency sync, Ruff lint and format, mypy and the changed-file game-data check passed.
+- **Open.** Live indexed texture loading and visual quality await verification with the lead's xemu build.
+
+## 2026-11-20: wider texture pack coverage; indexed packs in xemu
+- **Focus.** Halo 2 on the Mac only (ROADMAP focus note); phases 5-8 parked.
+- **Already on:** EEPROM video flags 0x00090000 (480p + widescreen, per xboxdevwiki), surface_scale 3, forced 16x
+  anisotropic filtering (patch 0001).
+- **Pack formats.** `PACK_FORMATS` now covers every non-indexed swizzled format xemu replaces with an identity
+  swizzle (x8r8g8b8, a4r4g4b4, a1r5g5b5, r5g6b5, y8, ay8, a8y8, a8); RRL's decoders already match xemu's
+  component maps. Re-extract (operation 63, 2 min 37 s, 70,672 assets, 0 skipped) -> 2,748 hashed unique
+  textures. Upscale reused all earlier outputs and added 438 (4 min). Pack `packs/h2-all-4x-v3`: 2,754
+  textures, 2.9 GB. Not yet seen in game.
+- **Still uncovered:** 13,153 lightmaps + 693 bump maps (indexed: C16 + xemu patch 0105), 621 linear
+  a8r8g8b8 (HUD, crosshairs, map shots) and 358 DXT1 cube maps (xemu skips linear and cube textures).
+- **xemu 0105.** xemu already keys indexed textures by `hash(indices) ^ hash(palette)`; dropping `!is_indexed`
+  from `want_pack` lets packs replace them. Built as xemu-vulkan-dev.app (old copy kept as
+  `.bak-20261120`). The C16 key contract matches this hash.
+- **Open.** In-game check of v3 (luminance/alpha formats); C16 review; verify palette byte order with a texture
+  dump of a lightmap before the full lightmap upscale.
+
 ## 2026-11-19: C13: audited public updates
 - **Code.** Added the squash publisher, a single-ref audit mode, an opt-in pre-push identity hook and publishing instructions.
 - **Decisions.** Match the public tree against any reachable master snapshot. Audit the candidate before updating release. Dry runs discard fetched and generated objects. An opted-in push pins the audited objects and publishes the branch and optional tag atomically.

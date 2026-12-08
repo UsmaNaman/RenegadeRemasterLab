@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c100e">
+  <meta name="description" content="Renegade Remaster Lab is an open-source toolkit for preserving, inspecting and remastering games you own.">
+  <title>Renegade Remaster Lab</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="lab.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header"><div class="shell bar">
+  <a class="brand" href="#main" aria-label="Renegade Remaster Lab home"><i aria-hidden="true">RRL</i><span>Renegade<br>Remaster Lab</span></a>
+  <nav aria-label="Main navigation"><a href="#toolkit">Toolkit</a><a href="#setup">Quick start</a><a class="repo" href="https://github.com/UsmaNaman/RenegadeRemasterLab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 2 12l6 7m8-14 6 7-6 7m-3-16-2 20"/></svg>Source code</a></nav>
+</div></header>
+<main id="main">
+  <section class="hero shell" aria-labelledby="hero-title">
+    <div class="intro"><p class="kicker"><span class="signal" aria-hidden="true"></span>Game preservation toolkit</p>
+      <h1 id="hero-title">Preserve.<br>Enhance.<br><em>Reimagine.</em></h1>
+      <p class="summary">Renegade Remaster Lab gives you the tools to inspect, extract and remaster the games you own.</p>
+      <div class="actions"><a class="primary" href="#setup"><span aria-hidden="true">›_</span> Get started</a><a class="secondary" href="#toolkit">Explore the toolkit</a></div>
+    </div>
+    <figure class="viewer"><div class="screen">
+      <div class="readout"><span class="target" aria-hidden="true"></span>Media viewer</div>
+      <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+      <canvas id="disc" width="600" height="490" role="img" aria-label="Illustrated optical disc with a reflective surface">Synthetic optical disc illustration.</canvas>
+      <div class="scale" aria-hidden="true"></div>
+    </div><figcaption><span class="caption">Optical disc study</span><div class="switch" role="group" aria-label="Disc view"><button type="button" aria-pressed="true" data-mode="surface">Surface</button><button type="button" aria-pressed="false" data-mode="mesh">Mesh</button></div></figcaption></figure>
+  </section>
+  <div class="strip"><dl class="shell facts"><div><dt>Release</dt><dd>v0.1.0a3 <small>Alpha</small></dd></div><div><dt>First target</dt><dd>Original Xbox</dd></div><div><dt>Development platform</dt><dd>Apple Silicon</dd></div><div><dt>Licence</dt><dd>GPL-3.0-or-later</dd></div></dl></div>
+  <section id="toolkit" class="shell section">
+    <p class="kicker"><span class="line" aria-hidden="true"></span>The toolkit</p><h2>From disc to remaster.</h2>
+    <p class="lead">Follow a Halo 2 disc image through the original Xbox workflow.</p>
+    <div class="workflow">
+      <div class="steps"><button type="button" data-step="0" aria-pressed="true">Inspect</button><button type="button" data-step="1" aria-pressed="false">Extract</button><button type="button" data-step="2" aria-pressed="false">Enhance</button><button type="button" data-step="3" aria-pressed="false">Rebuild</button></div>
+      <article id="stage" aria-live="polite"><h3>Identify your source</h3><p>Register a disc image you dumped yourself. RRL records its SHA-256 hash and reads its layout, maps and tags while keeping the original intact.</p><code>uv run rrl inspect 1</code></article>
+    </div>
+  </section>
+  <section id="setup" class="setup"><div class="shell install"><div><p class="kicker"><span class="line" aria-hidden="true"></span>Quick start</p><h2>Open the lab.</h2><p class="lead">With Git, uv and Python 3.12 or later, clone the toolkit and run its environment check. You can run this first check before adding a disc.</p><a class="guide" href="https://github.com/UsmaNaman/RenegadeRemasterLab#readme">Read the full walkthrough</a></div>
+    <div class="terminal"><div class="terminal-head"><span>⌁ &nbsp; Terminal</span><button type="button" id="copy">Copy commands</button></div><pre><code id="commands">git clone https://github.com/UsmaNaman/RenegadeRemasterLab.git
+cd RenegadeRemasterLab
+uv sync
+uv run rrl doctor</code></pre><p id="copy-status" role="status"></p></div>
+    </div></section>
+</main>
+<footer class="shell foot"><span>Renegade Remaster Lab</span><a href="https://github.com/UsmaNaman/RenegadeRemasterLab/blob/HEAD/LEGAL.md">Project policy</a></footer>
+</body></html>

@@ -3,13 +3,17 @@ from __future__ import annotations
 import io
 import json
 import os
+import struct
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image
+from test_halo2_bitmaps import CUBE_RAW, _extract_disc
+from test_pack_coverage import HEADER, row
 
 from rrl import db
 from rrl.api import Asset, Source
@@ -74,6 +78,94 @@ def test_backend_rejects_wrong_dimensions(backend: Path, tmp_path: Path) -> None
     Image.new("RGB", (2, 2)).save(path)
     with pytest.raises(ValueError, match="expected 8x8"):
         list(upscale_batch(backend, "bad-size", [Texture(path, 4)], tmp_path))
+
+
+def test_packable_only_upscales_extracted_linear_bitmap(
+    workspace: Path, tmp_path: Path, backend: Path
+) -> None:
+    pytest.importorskip("xxhash")
+    export, out = tmp_path / "export", tmp_path / "out"
+    assert main(["source", "add", str(_extract_disc(tmp_path))]) == 0
+    assert main(["extract", "1", "--only", "testmap", "--export", str(export)]) == 0
+    path = "testmap/objects/thing_00.png"
+    assert (
+        main(
+            [
+                "upscale",
+                "1",
+                "--export",
+                str(export),
+                "--out",
+                str(out),
+                "--only",
+                path,
+                "--packable-only",
+                "--upscaler",
+                str(backend),
+            ]
+        )
+        == 0
+    )
+    with Image.open(out / path) as image:
+        assert image.size == (12, 8)
+
+
+def test_cube_upscale_pack_and_coverage(
+    workspace: Path, tmp_path: Path, backend: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    xxhash = pytest.importorskip("xxhash")
+    export, out, pack = (tmp_path / d for d in ("export", "out", "pack"))
+    assert main(["source", "add", str(_extract_disc(tmp_path))]) == 0
+    assert main(["extract", "1", "--only", "testmap", "--export", str(export)]) == 0
+    base = "testmap/objects/thing_02_face"
+    args = [
+        "upscale",
+        "1",
+        "--export",
+        str(export),
+        "--out",
+        str(out),
+        "--only",
+        base,
+        "--packable-only",
+        "--scale",
+        "4",
+        "--max-side",
+        "32",
+        "--upscaler",
+        str(backend),
+    ]
+    assert main(args) == 0
+    assert len((tmp_path / "calls").read_text().splitlines()) == 6
+    for face in range(6):
+        with Image.open(out / f"{base}{face}.png") as image:
+            assert image.size == (32, 32)
+    last = out / f"{base}5.png"
+    saved = last.read_bytes()
+    last.unlink()
+    build = ["pack", "build", "1", str(out), str(pack), "--max-side", "16"]
+    assert main(build) == 0
+    assert "cube maps: 0 packed, 1 incomplete" in capsys.readouterr().out
+    assert not list(pack.iterdir())
+    Image.new("RGB", (16, 16)).save(last)
+    assert main(build) == 0
+    assert "same dimensions" in capsys.readouterr().out
+    assert not list(pack.iterdir())
+    last.write_bytes(saved)
+    assert main(build) == 0
+    assert "cube maps: 1 packed, 0 incomplete" in capsys.readouterr().out
+    keys = [xxhash.xxh3_64_hexdigest(CUBE_RAW[:span]) for span in (768, 1536)]
+    assert sorted(p.stem for p in pack.iterdir()) == sorted(keys)
+    a, b = [pack / f"{key}.rgba" for key in keys]
+    assert a.samefile(b)
+    assert struct.unpack_from("<4s3I", a.read_bytes()) == (b"RRB1", 16, 16, 5)
+    dump = tmp_path / "dump"
+    dump.mkdir()
+    (dump / "index.tsv").write_text(HEADER + row(int(keys[1], 16), cube=1, w=16, h=16))
+    assert main(["pack", "coverage", str(dump), str(pack), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["totals"] == {"covered": 1, "dumped": 1, "uncovered": 0}
+    assert report["by_format"][0]["cubemap"]
 
 
 class SyntheticTextures:
@@ -309,3 +401,68 @@ def test_plain_folder(
         main(["upscale", "--pngs", str(dump), str(dump / "nested"), "--upscaler", str(backend)])
         == 1
     )
+
+
+@pytest.mark.parametrize("first", [None, "a/p8.png", "a/p8_bump.png"])
+def test_indexed_colour_and_bump_share_inference(
+    first: str | None, workspace: Path, tmp_path: Path, export_args: list[str], backend: Path
+) -> None:
+    # All four fixtures share PNG bytes, but two are signed and only the bump needs fixing.
+    with closing(db.connect(workspace / "rrl.db")) as conn, conn:
+        conn.execute(
+            "UPDATE artifact SET metadata_json = json_set(metadata_json, '$.xemu_hashes',"
+            " json_array('ff')) WHERE json_extract(metadata_json, '$.format')"
+            " IN ('p8', 'p8_bump', 'g8b8', 'v8u8')"
+        )
+    args = [*export_args, "--upscaler", str(backend), "--packable-only", "--only"]
+    if first:
+        assert main([*args, first]) == 0
+    assert main([*args, "a/p8", "a/g8b8", "a/v8u8"]) == 0
+    out = tmp_path / "out/a"
+    assert sorted(p.name for p in out.iterdir()) == ["p8.png", "p8_bump.png"]
+    with Image.open(out / "p8_bump.png") as bump, Image.open(out / "p8.png") as light:
+        normals = np.asarray(bump.convert("RGB")) / 127.5 - 1
+        assert np.max(np.abs(np.linalg.norm(normals, axis=2) - 1)) <= 1 / 127
+        assert bump.getchannel("A").tobytes() == light.getchannel("A").tobytes()
+        assert light.getpixel((4, 4))[:3] == (30, 60, 90)
+    with closing(db.connect(workspace / "rrl.db")) as conn:
+        results = dict(
+            conn.execute("SELECT logical_path, blob_sha256 FROM artifact WHERE kind = 'enhanced'")
+        )
+    for name, sha in results.items():
+        path = tmp_path / "out" / name
+        assert blob_path(workspace / "store", sha).read_bytes() == path.read_bytes()
+        path.unlink()
+    assert len(results) == 2 and len(set(results.values())) == 2
+    assert main([*args, "a/p8"]) == 0
+    for name, sha in results.items():
+        assert (tmp_path / "out" / name).read_bytes() == blob_path(
+            workspace / "store", sha
+        ).read_bytes()
+    assert len((tmp_path / "calls").read_text().splitlines()) == 1
+
+
+def test_adapter_skip_flag_is_honoured() -> None:
+    from rrl.processors.upscale import _skip_reason
+
+    flagged = {"format": "a8y8", "xemu_hashes": ["1"], "upscale": "skip", "upscale_reason": "ramp"}
+    assert _skip_reason(flagged, "xbox.halo2", True) == "ramp"
+    assert _skip_reason({"format": "a8y8", "xemu_hashes": ["1"]}, "xbox.halo2", True) is None
+
+
+def test_halo2_no_upscale_rules() -> None:
+    from rrl.adapters.xbox_halo2 import _no_upscale
+
+    meter = _no_upscale("2d", "ui\\hud\\bitmaps\\new_hud\\meters\\shield_meter")
+    assert meter == {"upscale": "skip", "upscale_reason": "HUD meter ramp"}
+    assert _no_upscale("cube", "rasterizer\\vector_normalization")["upscale_reason"] == (
+        "vector lookup cube map"
+    )
+    camo = _no_upscale("2d", "ui\\hud\\bitmaps\\new_hud\\meters\\active_camo")
+    assert camo["upscale"] == "skip"
+    reticle = _no_upscale("2d", "ui\\hud\\bitmaps\\hud_reticles")
+    assert reticle == {"pack_format": "uncompressed"}  # upscaled, but packed raw
+    assert _no_upscale("2d", "scenarios\\bitmaps\\meter_panel") == {}  # not under hud
+    scope = _no_upscale("2d", "ui\\hud\\bitmaps\\new_hud\\scope_masks\\battle_rifle_scope_mask")
+    assert scope["upscale_reason"] == "HUD scope overlay pieces"
+    assert _no_upscale("cube", "objects\\bitmaps\\reflection_maps\\beach") == {}

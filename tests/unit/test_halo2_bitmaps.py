@@ -14,9 +14,10 @@ from fixtures.xbox_builder import build_partition, make_xbe, write_image
 from PIL import Image
 
 from rrl.adapters.registry import check
-from rrl.adapters.xbox_halo2 import Halo2Adapter
+from rrl.adapters.xbox_halo2 import Halo2Adapter, _convert
 from rrl.adapters.xbox_halo2.bitmaps import (
     BITM_BLOCK_OFFSET,
+    Bitmap,
     BitmapTag,
     RawLocation,
     read_bitmap_tag,
@@ -160,19 +161,26 @@ RED, GREEN = b"\x00\x00\xff\xff", b"\x00\xff\x00\xff"  # BGRA in memory
 PAST_EOF = 9
 
 
+# 16x16 DXT1: 128, 32, 8 bytes for three levels, then face padding to byte 256.
+CUBE_COLOURS = (0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF)
+CUBE_RAW = b"".join(
+    struct.pack("<HHI", colour, 0, 0) * 16 + bytes([face + 1]) * 40 + bytes([0xC0 + face]) * 88
+    for face, colour in enumerate(CUBE_COLOURS)
+)
+
+
 def _extract_disc(tmp_path: Path) -> Path:
     # A linear 3x2 texture pads rows to 64 bytes; the padding is garbage that must be dropped.
-    linear = b"".join((RED * 3).ljust(64, b"\xee") for _ in range(2))
+    linear = b"".join((RED * 3).ljust(64, b"\xee") for _ in range(2)) + b"trailing storage"
     swizzled = GREEN * 16
-    cube = b"".join(bytes([n]) * 8 + b"\0" * 120 for n in range(6))  # 4x4 DXT1 faces, 128 apart
     # 2x2x4 swizzled A8R8G8B8 volume, slice z all (z, 0, 0); depth bits sit above x and y
     volume = b"".join(bytes([0, 0, z, 255]) * 4 for z in range(4)).ljust(128, b"\0")
-    raws = [linear, swizzled, cube, volume]
+    raws = [linear, swizzled, CUBE_RAW, volume]
     # (width, height, format, flags, type, raw index / None = shared / PAST_EOF, size)
     entries: list[tuple[int, int, int, int, int, int | None, int]] = [
         (3, 2, A8R8G8B8, LINEAR, 0, 0, len(linear)),
         (4, 4, A8R8G8B8, SWIZZLED, 0, 1, len(swizzled)),
-        (4, 4, DXT1, 0x3, 2, 2, len(cube)),
+        (16, 16, DXT1, 0x3, 2, 2, len(CUBE_RAW)),
         (8, 8, DXT1, 0x3, 0, None, len(SHARED_PIXELS)),
         (4, 4, P8, 0, 0, 1, 16),  # no ltmp names it
         (2, 2, A8R8G8B8, SWIZZLED, 1, 3, len(volume)),  # 3D texture, depth 4
@@ -187,7 +195,17 @@ def _extract_disc(tmp_path: Path) -> Path:
     def tags(pointers: list[int]) -> list[tuple[str, str, int | bytes]]:
         out: list[tuple[str, str, int | bytes]] = [("matg", "globals\\globals", 0x40)]
         bitmaps = [
-            bitmap_entry(w, h, fmt, ptr, size, typ=typ, flags=fl, depth=4 if typ == 1 else 1)
+            bitmap_entry(
+                w,
+                h,
+                fmt,
+                ptr,
+                size,
+                typ=typ,
+                flags=fl,
+                depth=4 if typ == 1 else 1,
+                mips=2 if typ == 2 else 0,
+            )
             for (w, h, fmt, fl, typ, _, size), ptr in zip(entries, pointers, strict=True)
         ]
         out.append(("bitm", "objects\\..\\thing", bitm_meta(meta_address(out, 1), bitmaps)))
@@ -235,13 +253,22 @@ def test_extract(tmp_path: Path) -> None:
     assert assets[f"{base}_03.png"].metadata["raw_file"] == "shared.map"
     assert assets[f"{base}_02_face5.png"].metadata["face"] == 5
     assert assets[f"{base}_00.png"].metadata["format"] == "a8r8g8b8"
-    # xemu pack keys: only for swizzled 2D textures in a pack format (ADR-0009)
     if importlib.util.find_spec("xxhash"):
         assert assets[f"{base}_01.png"].metadata["xemu_hashes"] == [
             f"{content_hash(GREEN * 16):016x}"
         ]
-    assert "xemu_hashes" not in assets[f"{base}_00.png"].metadata  # linear
-    assert "xemu_hashes" not in assets[f"{base}_02_face0.png"].metadata  # cube
+        padded = (RED * 3 + b"\xee" * 52) * 2
+        assert assets[f"{base}_00.png"].metadata["xemu_hashes"] == [f"{content_hash(padded):016x}"]
+        import xxhash
+
+        expected = [xxhash.xxh3_64_hexdigest(CUBE_RAW[:span]) for span in (768, 1536, 1536)]
+        for face in range(6):
+            meta = assets[f"{base}_02_face{face}.png"].metadata
+            assert (meta["cube_face"], meta["xemu_key"], meta["xemu_hashes"]) == (
+                face,
+                "cube",
+                expected,
+            )
     assert skipped[f"{base}_04.png"] == "no lightmap render info names this bitmap"
     assert "absurd dimensions" in skipped[f"{base}_06.png"]
     assert "past end of map" in skipped[f"{base}_07.png"]
@@ -252,6 +279,34 @@ def test_extract(tmp_path: Path) -> None:
     assert "too small" in skipped["testmap/broken"]
     # this fake shared.map is not a cache file: reported as Skipped, not raised
     assert [type(i) for i in adapter.extract(source, ["shared"])] == [Skipped]
+
+
+@pytest.mark.parametrize(
+    ("fmt", "flags", "packable"),
+    [
+        ("a8r8g8b8", SWIZZLED, True),
+        ("x8r8g8b8", SWIZZLED, True),
+        ("a8r8g8b8", LINEAR, False),
+        ("r5g6b5", SWIZZLED, False),
+    ],
+)
+def test_uncompressed_cube_keys(fmt: str, flags: int, packable: bool) -> None:
+    xxhash = pytest.importorskip("xxhash")
+    # 2x2 faces fit in 128 bytes, including pitched rows for the linear exclusion.
+    raw = b"".join(bytes([n]) * 128 for n in range(6))
+    bitmap = Bitmap(0, 2, 2, 1, "cube", fmt, flags, 0, RawLocation(0, 0, len(raw)))
+    faces = list(
+        _convert("env", BitmapTag("env", 0, [bitmap]), bitmap, io.BytesIO(raw), lambda _: _shared())
+    )
+    assert len(faces) == 6
+    for i, face in enumerate(faces):
+        assert isinstance(face, Asset)
+        if packable:
+            assert face.metadata["cube_face"] == i
+            assert face.metadata["xemu_key"] == "cube"
+            assert face.metadata["xemu_hashes"] == [xxhash.xxh3_64_hexdigest(raw)]
+        else:
+            assert "xemu_hashes" not in face.metadata
 
 
 def test_extract_unknown_map(tmp_path: Path) -> None:
@@ -291,3 +346,13 @@ def test_pack_build_cli(
     blob = (pack / f"{content_hash(GREEN * 16):016x}.rgba").read_bytes()
     assert blob[4:8] == (8).to_bytes(4, "little")
     assert (pack / "00000000000000ee.rgba").read_bytes() == blob
+
+    # a texture the adapter flags as "keep the original" is never packed, even with an edited PNG
+    conn = sqlite3.connect(workspace / "rrl.db")
+    with conn:
+        conn.execute(
+            "UPDATE artifact SET metadata_json = json_set(metadata_json, '$.upscale', 'skip')"
+        )
+    conn.close()
+    assert main(["pack", "build", "1", str(edited), str(tmp_path / "pack2")]) == 0
+    assert "packed 0 textures" in capsys.readouterr().out

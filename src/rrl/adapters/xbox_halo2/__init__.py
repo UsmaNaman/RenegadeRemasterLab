@@ -54,7 +54,15 @@ from rrl.adapters.xbox_original import XboxOriginalAdapter
 from rrl.adapters.xbox_original.xbe import Certificate
 from rrl.api import Asset, Entry, Match, SelectionError, Skipped, Source
 from rrl.containers.xdvdfs import XdvdfsImage
-from rrl.emulators.xemu_textures import PACK_FORMATS, candidate_hashes
+from rrl.emulators.xemu_textures import (
+    INDEXED_PACK_FORMATS,
+    PACK_FORMATS,
+    candidate_hashes,
+    content_hash,
+    indexed_candidate_hashes,
+    sub_mip_hashes,
+    texture_length,
+)
 from rrl.processors.gltf import Gltf
 from rrl.processors.textures import FORMATS, bytes_needed, decode, decode_volume, to_png
 
@@ -564,6 +572,43 @@ def _clean(tag_name: str) -> str:
     return "/".join(parts) or "unnamed"
 
 
+def _tag_parts(tag_name: str) -> list[str]:
+    return [p.lower() for p in tag_name.replace("\\", "/").split("/") if p]
+
+
+# Textures whose pixels are data the engine computes with, not pictures: an upscaler would bend
+# them. (predicate on bitmap type and tag path parts, reason recorded in the metadata)
+NO_UPSCALE: tuple[tuple[Callable[[str, list[str]], bool], str], ...] = (
+    (lambda kind, parts: kind == "cube" and "vector" in parts[-1], "vector lookup cube map"),
+    (
+        # The meters/ folder also holds gauge backings and the camo gauge, named without "meter".
+        lambda kind, parts: (
+            kind == "2d"
+            and "hud" in parts[:-1]
+            and ("meter" in parts[-1] or "meters" in parts[:-1])
+        ),
+        "HUD meter ramp",
+    ),
+    (
+        # Scope overlays are 1 px line pieces stretched into place; upscaling dashes the lines and
+        # leaves bright edge pixels that stretch into streaks.
+        lambda kind, parts: kind == "2d" and "hud" in parts[:-1] and "scope_masks" in parts[:-1],
+        "HUD scope overlay pieces",
+    ),
+)
+
+
+def _no_upscale(kind: str, tag_name: str) -> dict[str, str]:
+    parts = _tag_parts(tag_name) or [""]
+    for matches, reason in NO_UPSCALE:
+        if matches(kind, parts):
+            return {"upscale": "skip", "upscale_reason": reason}
+    if kind == "2d" and "hud" in parts[:-1]:
+        # HUD art keeps separate masks in separate channels; BC3 blocks smear them into speckle.
+        return {"pack_format": "uncompressed"}
+    return {}
+
+
 def _convert(
     path: str,
     tag: BitmapTag,
@@ -605,10 +650,39 @@ def _convert(
         raise CacheError(f"LOD0 holds {b.lod0.size} bytes, need {surface * faces}")
     raw = read_raw(b.lod0, f, opener)
     pack: dict[str, Any] = {}
-    if b.type == "2d" and not b.linear and b.format in PACK_FORMATS:
+    cube = (
+        b.type == "cube"
+        and not b.linear
+        and b.format in PACK_FORMATS
+        and (dxt or (b.swizzled and b.format in ("a8r8g8b8", "x8r8g8b8")))
+    )
+    if b.type == "2d" or cube:
         try:
-            if keys := candidate_hashes(raw, b.format, b.width, b.height, b.mips + 1):
+            keys = []
+            if pitched and b.format in PACK_FORMATS:
+                length = texture_length(b.format, b.width, b.height, 1, pitch=pitch)
+                keys = [content_hash(raw[:length])]
+            elif not b.linear and b.format in PACK_FORMATS:
+                keys = candidate_hashes(raw, b.format, b.width, b.height, b.mips + 1, cube=cube)
+                if cube and keys:
+                    pack["xemu_key"] = "cube"
+            elif (
+                not b.linear
+                and b.swizzled
+                and b.format in INDEXED_PACK_FORMATS
+                and palette is not None
+            ):
+                keys = indexed_candidate_hashes(
+                    raw, palette, b.format, b.width, b.height, b.mips + 1
+                )
+                if keys:
+                    pack["xemu_key"] = "indexed"
+            if keys:
                 pack["xemu_hashes"] = [f"{k:016x}" for k in keys]
+                if b.type == "2d" and not b.linear:
+                    sub_keys = sub_mip_hashes(raw, b.format, b.width, b.height, b.mips + 1, palette)
+                    if sub_keys:
+                        pack["xemu_sub_hashes"] = sub_keys
         except RuntimeError:  # xxhash extra not installed: extract still works, no pack keys
             pass
     images: list[tuple[str, Any, dict[str, int]]] = []
@@ -646,8 +720,10 @@ def _convert(
                 "raw_file": b.lod0.file_name or "local",
                 "raw_offset": b.lod0.offset,
                 **where,
+                **({"cube_face": where["face"]} if pack.get("xemu_key") == "cube" else {}),
                 **({"palette_sha256": hashlib.sha256(palette).hexdigest()} if palette else {}),
                 **pack,
+                **_no_upscale(b.type, tag.name),
             },
         )
 

@@ -82,6 +82,16 @@ Short Nygard-style records: context → decision → consequences. Never edit an
   - xemu (branch `texture-pack`) replaces only non-linear, non-indexed, non-cube 2D textures. The size must be the guest size times a power of two; sampler LOD clamps shift by that power. A replaced binding whose guest content changes is rebuilt.
   - Packs are BC-compressed (2026-11-16): `RRB1` (BC1) for fully opaque images, `RRB3` (BC3) otherwise, encoded with Pillow's DDS writer, so no new dependency. A 4x pack is a quarter of raw RGBA or less, on disk and in GPU memory. On mainmenu it shows no visible loss against RGBA. BC7 would be higher quality but needs another encoder.
   - RRL writes the files with `rrl pack build`: the owner edits or upscales an `rrl extract --export` folder into a new one with the same paths, and the build keys each PNG by the `xemu_hashes` the adapter stored at extract time.
+- **Indexed pack key (2026-11-20).** Swizzled 2D P8 lightmaps and P8 bump maps use
+  `XXH3_64(index_bytes) ^ XXH3_64(palette_bytes)` for each complete candidate mip-chain prefix.
+  The index stream uses one byte per texel. The palette is the same 1024 BGRA bytes used to decode
+  the PNG, including alpha. This distinguishes identical index streams rendered with different
+  palettes. Once xemu supports indexed replacements, it can load these keys. Bump replacements
+  use raw RGBA8 (`RRT1`) to preserve normal components. Lightmaps use the usual BC1/BC3 choice.
+- **Linear pack key (2026-11-21).** Packable non-indexed, uncompressed 2D formats use one
+  `XXH3_64(raw[:pitch * height])` key. Round the byte width of a row up to 64 bytes and include
+  that padding for every row. Replacement dimensions can be non-power-of-two when the guest
+  dimensions are, provided both axes use the same power-of-two scale.
 - **Consequences:**
   - The disc is never modified, and one pack covers all maps.
   - Enhancements require the patched emulator.

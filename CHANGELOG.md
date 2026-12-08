@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0a4] - 2026-12-08
+
+Whole-game Halo 2 texture packs, checked in play on an M1 Pro.
+
+### Added
+
+- `rrl pack build` covers more of what the game draws: indexed (P8 and P8-bump) textures keyed by
+  data plus palette, pitched linear textures, cube maps from six ordered face mip chains, and extra
+  keys for bindings that start at mip 1 or 2. Oversized replacements are capped to the pack limit.
+- `rrl pack coverage DUMP_DIR PACK_DIR` compares an xemu texture dump with a pack (`--json` for a
+  versioned report).
+- xemu patches 0105-0108: pack replacement for indexed, linear and cube textures, and MoltenVK
+  fast-math off by default on macOS.
+- README walkthrough from a registered disc to a whole-game xemu texture pack.
+- A standalone project website in `website/`.
+
+### Changed
+
+- Adapters can flag textures `upscale: skip` (pixels that are data, such as Halo 2 HUD meter ramps,
+  scope masks and vector lookup cubes) or `pack_format: uncompressed` (Halo 2 HUD art and
+  lightmaps). `rrl upscale` and `rrl pack build` honour the flags; enhancement code holds no game
+  names.
+
+### Fixed
+
+- Halo 2 battle rifle scope drew a staircase edge: Metal fast-math broke the depth precision xemu
+  relies on. Fixed by patch 0108 and by the launch scripts.
+- HUD shield bar edge, grenade icon speckle and dashed scope lines caused by upscaling or BC
+  compression of HUD data textures.
+- Green-tinted lightmaps from DXT1 compression (now packed uncompressed at 2x).
+
 ## [0.1.0a3] - 2026-11-19
 
 ### Fixed

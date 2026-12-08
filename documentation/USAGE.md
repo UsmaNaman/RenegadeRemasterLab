@@ -1,5 +1,63 @@
 # Usage
 
+For the whole-game workflow, see [Build an xemu texture pack](../README.md#build-an-xemu-texture-pack).
+The sections below cover pack formats, size limits and scene coverage in more detail.
+
+## Pack indexed lightmaps and bump maps
+
+Run `uv sync --extra packs` and re-extract the textures with `rrl extract` if the export
+predates indexed pack keys. For swizzled 2D Halo 2 lightmaps and bump maps, extraction records
+keys using the bitmap's indices and its decode palette. `rrl upscale --packable-only` includes
+these maps when they have keys and renormalizes the upscaled bump pixels. `rrl pack build`
+writes both as uncompressed RGBA8 and caps lightmaps at twice their native dimensions.
+Loading these replacements requires an xemu build with indexed texture-pack support.
+
+To build a smaller pack from an existing upscale, pass pixel caps at pack time.
+
+```sh
+uv run rrl pack build 1 upscaled pack-small --max-side 1024 --bump-max-side 512
+```
+
+`--max-side N` caps the longest side for all replacements. `--bump-max-side N` applies
+only to P8 bump maps. When both are set, bump maps use the smaller cap. The builder halves
+oversized images with Lanczos filtering, stopping at the guest's native dimensions even
+if those exceed the cap. It renormalizes resized bump maps and reports the number of
+textures reduced. The 2× lightmap cap also applies when both options are omitted.
+
+## Pack textures drawn at a lower mip level
+
+Re-extract older exports to record `xemu_sub_hashes`. When the game skips the largest one
+or two mip levels, xemu sees a smaller guest texture. For supported swizzled 2D and indexed
+textures, extraction records each complete candidate chain starting at that mip, provided
+both guest dimensions are still at least four pixels. Indexed keys include the palette.
+
+`rrl pack build` uses the existing edited PNG for these bindings. It downsamples the capped
+replacement with Lanczos so the smaller guest keeps the base replacement's scale. Bump maps
+are renormalized after resizing, and lightmaps retain their uncompressed 2× cap relative to
+the smaller guest. The build reports the number of distinct sub-mip keys written. With fresh
+extraction metadata, `rrl pack coverage` also identifies missing sub-mip keys by logical path.
+
+## Pack cube maps for reflections
+
+Re-extract older exports to record cube hashes. For supported DXT and swizzled 32-bit cube
+maps, `rrl upscale --packable-only` processes the six face PNGs separately. Keep their exported
+paths and equal dimensions. Face numbers 0 through 5 correspond to +X, -X, +Y, -Y, +Z, -Z.
+
+Run `rrl pack build` on the edited or upscaled folder. It applies `--max-side` per face,
+reports packed and incomplete cubes, and writes a cube only when all six faces are available.
+Each file stores six consecutive face mip chains. A translucent pixel on any face selects BC3
+for the whole cube. Fully opaque cubes use BC1. Loading these files requires xemu cube-pack
+support (patch 0107). Independent filtering of each face can leave visible seams in reflections.
+
+## Textures that are never upscaled
+Some textures hold data the engine computes with, not pictures. Upscaling would bend that data, so the
+adapter flags them at extract time with `"upscale": "skip"` and an `upscale_reason`. `rrl upscale` skips them
+and prints the reason. They get no upscaled PNG, so `rrl pack build` leaves the original in place. For Halo 2,
+the rules are the `NO_UPSCALE` table in the adapter: vector normalisation cube maps, and HUD meter ramps
+(shield, ammo and battery bars, which the game fills by thresholding a gradient). Re-extract older exports
+to record the flag. Use fresh upscale and pack directories when rebuilding from an older run so
+previous replacements for these textures cannot carry over.
+
 ## Record a play session and report frame timing
 
 The macOS session launcher uses the local xemu build with patch 0103. It sets
@@ -39,6 +97,25 @@ It needs at least two complete timestamps spanning a positive duration.
 `schema_version`, `window_s` and a `reports` array in command-line order. Each report
 includes summary values, `windows` and `hitches`. Time fields ending in `_s` use seconds
 and those ending in `_ms` use milliseconds. An empty window has `"worst_ms": null`.
+
+### Check texture coverage for the session
+
+Set `XEMU_TEXTURE_DUMP_DIR` when launching a scene, then compare its dump index with the pack.
+
+```sh
+dump="${RRL_WORKSPACE:-$HOME/RRL-Workspace}/dumps/scene"
+mkdir -p "$dump"
+XEMU_TEXTURE_DUMP_DIR="$dump" scripts/experiments/h2_play_session.sh "/path/to/your/pack"
+uv run rrl pack coverage "$dump" "/path/to/your/pack"
+uv run rrl pack coverage "$dump" "/path/to/your/pack" --json
+```
+
+Coverage counts distinct dump hashes with matching `<hash>.rgba` pack files. The table groups
+them by NV2A colour format and the cubemap and linear flags. Linear 640×480 frame copies have
+a separate count outside the totals. For each uncovered hash with a match in the current RRL
+workspace, the report lists all distinct extracted logical paths. The remaining uncovered
+hashes contribute to “Unknown to RRL”. Reusing a dump folder accumulates coverage across runs.
+The first complete row determines each hash's group. An unterminated final row is ignored.
 
 ## Prepare normal maps for Blender
 

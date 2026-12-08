@@ -11,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections import defaultdict
 from contextlib import ExitStack, closing
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -28,8 +29,15 @@ from rrl.core.hashing import sha256_file
 from rrl.core.logging import setup_logging
 from rrl.core.sources import SourceError, add_source, get_source, record_identity
 from rrl.emulators.frame_log import format_reports, summarize
+from rrl.emulators.pack_coverage import format_coverage, pack_coverage
 from rrl.emulators.pcsx2_pack import build_pack
-from rrl.emulators.xemu_textures import write_pack_texture
+from rrl.emulators.xemu_textures import (
+    cap_pack_texture,
+    pack_cube_texture,
+    sub_mip_image,
+    write_pack_payload,
+    write_pack_texture,
+)
 from rrl.processors.normals import process_tree
 from rrl.processors.upscale import upscale_export, upscale_folder
 from rrl.processors.video import remaster
@@ -417,6 +425,21 @@ def cmd_inject(config: Config, conn: sqlite3.Connection, args: argparse.Namespac
     return 0
 
 
+def cmd_pack_coverage(config: Config, conn: sqlite3.Connection, args: argparse.Namespace) -> int:
+    dump, pack = Path(args.dump).expanduser(), Path(args.pack).expanduser()
+    try:
+        with operation(conn, "pack-coverage", params={"dump": str(dump), "pack": str(pack)}):
+            report = pack_coverage(conn, dump, pack)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"schema_version": 1, **asdict(report)}, indent=2))
+    else:
+        print(format_coverage(report))
+    return 0
+
+
 def cmd_pack_pcsx2(config: Config, conn: sqlite3.Connection, args: argparse.Namespace) -> int:
     dump, images, pack = (Path(p).expanduser() for p in (args.dump, args.images, args.pack))
     params = {"dump": args.dump, "images": args.images, "pack": args.pack, "serial": args.serial}
@@ -430,11 +453,90 @@ def cmd_pack_pcsx2(config: Config, conn: sqlite3.Connection, args: argparse.Name
     return 0
 
 
+LIGHTMAP_SCALE = 2  # packed lightmaps: guest size times this, uncompressed
+
+
+@dataclass(frozen=True)
+class _CubeFace:
+    index: int
+    png: Path
+    guest_size: tuple[int, int]
+
+
+def _build_cubes(
+    textures: dict[str, dict[str, Any]],
+    images: Path,
+    pack: Path,
+    max_side: int | None,
+) -> tuple[int, int, int]:
+    # Track each key separately. Two stored chains may share a shorter candidate prefix.
+    by_key: dict[int, dict[int, _CubeFace]] = defaultdict(dict)
+    for path, meta in textures.items():
+        face = _CubeFace(
+            meta["cube_face"], images / _safe_relpath(path), (meta["width"], meta["height"])
+        )
+        for key_hex in meta["xemu_hashes"]:
+            slots = by_key[int(key_hex, 16)]
+            if face.index not in slots or not slots[face.index].png.is_file():
+                slots[face.index] = face
+
+    # Candidate keys backed by the same six PNGs need only one encode.
+    grouped: dict[tuple[_CubeFace, ...], list[int]] = defaultdict(list)
+    for key, slots in by_key.items():
+        faces = tuple(slots[index] for index in sorted(slots))
+        grouped[faces].append(key)
+
+    built = incomplete = reduced = 0
+    for faces, keys in grouped.items():
+        if tuple(face.index for face in faces) != tuple(range(6)) or any(
+            not face.png.is_file() for face in faces
+        ):
+            incomplete += 1
+            continue
+        try:
+            guest_size = faces[0].guest_size
+            if any(face.guest_size != guest_size for face in faces):
+                raise ValueError("inconsistent guest dimensions for cube faces")
+            with ExitStack() as stack:
+                opened = [
+                    stack.enter_context(Image.open(face.png, formats=["PNG"])) for face in faces
+                ]
+                payload = pack_cube_texture(opened, *guest_size, max_side=max_side)
+                write_pack_payload(pack, keys, payload)
+                side = max(opened[0].size)
+                reduced += max_side is not None and side > max(max_side, *guest_size)
+            built += 1
+        except (OSError, ValueError) as exc:
+            print(f"  skipped cube {keys[0]:016x}: {exc}")
+            incomplete += 1
+    return built, incomplete, reduced
+
+
+def _pending_sub_mips(
+    groups: dict[str, list[str]], base_keys: list[int], claimed: set[int]
+) -> dict[int, list[int]]:
+    """Plan distinct sub-keys, giving full bindings and the first stored candidate priority."""
+    pending: dict[int, list[int]] = {}
+    seen = set(base_keys)
+    for drop in (1, 2):
+        for value in groups.get(str(drop), []):
+            key = int(value, 16)
+            if key not in seen and key not in claimed:
+                pending.setdefault(drop, []).append(key)
+                seen.add(key)
+    return pending
+
+
 def cmd_pack_build(config: Config, conn: sqlite3.Connection, args: argparse.Namespace) -> int:
     """Turn edited copies of `rrl extract --export` PNGs into an xemu texture pack (ADR-0009)."""
     source_id, _ = get_source(conn, args.source)
     images = Path(args.images).expanduser().resolve()
     pack = Path(args.pack).expanduser().resolve()
+    if pack.is_relative_to(images):
+        print("error: choose a pack directory outside the input images folder", file=sys.stderr)
+        return 1
+    bump_caps = [cap for cap in (args.max_side, args.bump_max_side) if cap is not None]
+    bump_cap = min(bump_caps, default=None)
     textures = {
         path: json.loads(meta)
         for path, meta in conn.execute(
@@ -451,34 +553,90 @@ def cmd_pack_build(config: Config, conn: sqlite3.Connection, args: argparse.Name
         return 1
     pack.mkdir(parents=True, exist_ok=True)
     built, missing, no_alpha, bad = 0, 0, 0, []
-    params = {"images": str(images), "pack": str(pack)}
+    reduced = 0
+    params = {
+        "images": str(images),
+        "pack": str(pack),
+        "max_side": args.max_side,
+        "bump_max_side": args.bump_max_side,
+    }
     # A texture shared by maps may have one edited copy; same top-level hash = same pixels.
+    cubes = {path: meta for path, meta in textures.items() if meta.get("xemu_key") == "cube"}
+    for path in cubes:
+        del textures[path]
     by_top: dict[str, Path] = {}
     for path, meta in textures.items():
         if (png := images / _safe_relpath(path)).is_file():
             by_top.setdefault(meta["xemu_hashes"][0], png)
     written: set[int] = set()
+    cube_keys = {int(key, 16) for meta in cubes.values() for key in meta["xemu_hashes"]}
+    claimed = set(cube_keys)  # cube filenames always retain their six-face payload layout
     with operation(conn, "pack_build", source_id=source_id, params=params):
         for path, meta in textures.items():
             png = images / _safe_relpath(path)
             if not png.is_file():
                 png = by_top.get(meta["xemu_hashes"][0], png)
             keys = [int(k, 16) for k in meta["xemu_hashes"]]
-            if written.issuperset(keys):
-                continue  # another copy of this texture already covered every key
+            need_base = not written.issuperset(keys)
+            sub_keys = _pending_sub_mips(meta.get("xemu_sub_hashes", {}), keys, claimed)
+            if not need_base and not sub_keys:
+                continue
+            if meta.get("upscale") == "skip":
+                continue  # the adapter wants the original; ignore any stale edited image
             if not png.is_file():
                 missing += 1  # not edited: the game keeps its own texture
                 continue
-            written.update(keys)
             try:
                 with Image.open(png) as im:
-                    no_alpha += "A" not in im.getbands()
-                    write_pack_texture(pack, keys, im, meta["width"], meta["height"])
+                    bump = meta.get("format") == "p8_bump"
+                    lightmap = meta.get("format") == "p8"
+                    raw = bump or lightmap or meta.get("pack_format") == "uncompressed"
+                    cap = bump_cap if bump else args.max_side
+                    if lightmap:
+                        # DXT1's 5:6:5 rounding tints dark lightmaps green and speckles them, so
+                        # they go uncompressed; 2x keeps that affordable and they are smooth.
+                        side = LIGHTMAP_SCALE * max(meta["width"], meta["height"])
+                        cap = side if cap is None else min(cap, side)
+                    replacement = cap_pack_texture(
+                        im, meta["width"], meta["height"], cap, bump=bump
+                    )
+                    if need_base:
+                        write_pack_texture(
+                            pack,
+                            keys,
+                            replacement,
+                            meta["width"],
+                            meta["height"],
+                            uncompressed=raw,
+                        )
+                        written.update(keys)
+                        claimed.update(keys)
+                        built += 1
+                        no_alpha += "A" not in im.getbands()
+                        reduced += replacement.size != im.size
+                    for drop, pending in sub_keys.items():
+                        sub_image = sub_mip_image(
+                            replacement, meta["width"], meta["height"], drop, bump=bump
+                        )
+                        write_pack_texture(
+                            pack,
+                            pending,
+                            sub_image,
+                            meta["width"] >> drop,
+                            meta["height"] >> drop,
+                            uncompressed=raw,
+                        )
+                        claimed.update(pending)
             except (OSError, ValueError) as exc:
                 bad.append(f"{path}: {exc}")
                 continue
-            built += 1
+        cube_count, incomplete, cube_reduced = _build_cubes(cubes, images, pack, args.max_side)
+        built += cube_count
+        reduced += cube_reduced
+    print(f"sub-mip keys: {len(claimed.difference(written, cube_keys))} written")
+    print(f"cube maps: {cube_count} packed, {incomplete} incomplete")
     print(f"packed {built} textures into {pack}; {missing} had no image in {images}")
+    print(f"  reduced {reduced} textures")
     if no_alpha:
         print(f"  {no_alpha} images had no alpha channel: packed as fully opaque")
     for line in bad:
@@ -508,6 +666,13 @@ def cmd_perf_report(config: Config, conn: sqlite3.Connection, args: argparse.Nam
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def _positive_pixels(value: str) -> int:
+    pixels = int(value)
+    if pixels < 1:
+        raise argparse.ArgumentTypeError("cap must be a positive pixel count")
+    return pixels
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -623,6 +788,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     pk = sub.add_parser("pack", help="build emulator texture packs")
     pk_sub = pk.add_subparsers(dest="pack_command", required=True)
+    coverage = pk_sub.add_parser("coverage", help="compare an xemu texture dump with a pack")
+    coverage.add_argument("dump", metavar="DUMP_DIR", help="folder containing xemu's index.tsv")
+    coverage.add_argument("pack", metavar="PACK_DIR", help="folder containing .rgba replacements")
+    coverage.add_argument("--json", action="store_true", help="emit the versioned JSON report")
+    coverage.set_defaults(func=cmd_pack_coverage)
     pcsx2 = pk_sub.add_parser("pcsx2", help="build a replacement pack from a PCSX2 dump")
     pcsx2.add_argument("dump", metavar="DUMP_DIR")
     pcsx2.add_argument("images", metavar="IMAGES_DIR")
@@ -633,6 +803,18 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("source")
     build.add_argument("images", help="folder of edited PNGs (same relative paths as the export)")
     build.add_argument("pack", help="output folder, for XEMU_TEXTURE_PACK_DIR")
+    build.add_argument(
+        "--max-side",
+        type=_positive_pixels,
+        metavar="N",
+        help="cap the longest packed side in pixels",
+    )
+    build.add_argument(
+        "--bump-max-side",
+        type=_positive_pixels,
+        metavar="N",
+        help="cap p8_bump replacements in pixels",
+    )
     build.set_defaults(func=cmd_pack_build)
     return p
 

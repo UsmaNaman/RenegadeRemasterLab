@@ -3,7 +3,8 @@
 Renegade Remaster Lab is a pre-alpha toolkit for preserving and inspecting games you own.
 It identifies original Xbox XISO and Redump disc images. For Halo 2 on the original Xbox,
 it can inspect maps and tags, extract textures as PNGs, and export models, level geometry
-and animations for Blender. macOS on Apple Silicon is the first target.
+and animations for Blender. It can also build a whole-game texture pack for a patched xemu.
+macOS on Apple Silicon is the first target.
 
 **Bring your own legally owned disc** and supply an image you dumped yourself. RRL ships code
 and synthetic test fixtures only. Game images, executables, extracted assets, BIOS, firmware,
@@ -78,8 +79,9 @@ upscaler = "/path/to/realesrgan-ncnn-vulkan"
 
 By default, the command processes eligible PNGs from every map in the export. Use
 `--only ascension/ mainmenu/` to select logical path prefixes, or `--packable-only`
-to require xemu pack hashes. It reports skipped bump and normal maps, Halo 2 P8
-lightmaps and 3D slices by path and reason.
+to require xemu pack hashes. Keyed P8 lightmaps and bump maps are eligible, and the
+upscaler restores unit-length normals on P8 bump maps. It reports a reason for skipped
+textures, including 3D slices, HUD meter ramps and vector lookup cubes.
 
 `--model` defaults to `realesrgan-x4plus`. The backend enhances RGB at 4×. Use
 `--scale 2` for a 2× result. With `--scale 4` (the default), a result whose longer side
@@ -93,6 +95,66 @@ different model or scale. Each enhanced artifact records its extracted input, mo
 
 Pass `--textures "$OUT"` to the Blender importer, or use `"$OUT"` as the images folder
 for `rrl pack build`. To put the edits into a disc copy, use batch injection.
+
+## Build an xemu texture pack
+
+For the original Xbox release of Halo 2, a patched xemu can load higher-resolution
+textures while playing your original disc image. Build xemu with the repository's
+[texture-pack patches](patches/xemu/README.md). Configure your local Real-ESRGAN
+executable as `[tools]` → `upscaler` in the workspace's `rrl.toml` and place its
+4× model files in the adjacent `models/` folder as shown in [Upscale exported textures](#upscale-exported-textures).
+
+1. From the checkout, enable the packs extra **before extraction** so RRL records the
+   hashes xemu uses. Register your own disc image and note the source ID it prints.
+
+   ```sh
+   uv sync --extra packs
+   uv run rrl source add "/path/to/your/game.iso"
+   ```
+
+2. Set `SRC` to the printed ID (here, `1`) and choose three fresh folders outside the
+   checkout. Keep the same shell and workspace throughout. With no map name,
+   `--only textures` exports textures from every map. Upscale the eligible PNGs,
+   then build the pack from that upscaled tree.
+
+   ```sh
+   SRC=1
+   EXPORT="$HOME/RRL-Remaster/export"
+   UP="$HOME/RRL-Remaster/upscaled"
+   PACK="$HOME/RRL-Remaster/pack"
+   uv run rrl extract "$SRC" --only textures --export "$EXPORT"
+   uv run rrl upscale "$SRC" --export "$EXPORT" --out "$UP" --packable-only
+   uv run rrl pack build "$SRC" "$UP" "$PACK"
+   ```
+
+   The v8 pack occupied about **15 GB**. Allow additional space for both PNG trees
+   and the workspace store. Budget roughly **10 minutes on an M1 Pro** for the pack
+   build once the PNGs are ready. Extraction and Real-ESRGAN take additional time.
+
+3. Set `XEMU` to the executable in your patched build. Launch it from the same shell,
+   then open your original disc image in xemu.
+
+   ```sh
+   XEMU="/path/to/patched/xemu"
+   XEMU_TEXTURE_PACK_DIR="$PACK" "$XEMU"
+   ```
+
+4. **Optional.** To check one scene's coverage, close xemu and launch it again with a fresh dump
+   directory. Play the scene, quit, then compare the recorded texture hashes with the pack.
+
+   ```sh
+   DUMP="$HOME/RRL-Remaster/dumps/scene"
+   mkdir -p "$DUMP"
+   XEMU_TEXTURE_PACK_DIR="$PACK" XEMU_TEXTURE_DUMP_DIR="$DUMP" "$XEMU"
+   uv run rrl pack coverage "$DUMP" "$PACK"
+   ```
+
+**Current status.** The pack replaces surfaces and characters, indexed bump maps and
+lightmaps, linear HUD and menu art, and reflection cubes. It also covers supported
+textures drawn from a smaller mip level. On the tested Cairo Station route, v8 covered
+all 152 observed P8 textures. HUD meter ramps and vector lookup cubes keep their original
+values because the engine uses them for calculations. The dynamic font cache, render
+targets, tiny placeholders and video also stay original. [In-game results and limits](documentation/platforms/halo2_xbox_remaster.md)
 
 ## Remaster a pre-rendered video
 
@@ -129,7 +191,8 @@ uv run rrl inject 1 --from "$OUT" --out edited.iso --only ascension/ mainmenu/ -
 
 Omit `--only` to include every matching PNG. Prefixes match relative export paths and can
 select individual textures. For native-size edits, omit `--resize`. The command skips
-size mismatches in that mode. Injection supports 2D DXT1 (opaque), DXT3 and DXT5.
+size mismatches in that mode. Injection supports 2D DXT1 (including one-bit alpha), DXT3, DXT5
+and supported uncompressed formats such as A8R8G8B8.
 The JSON report gives injected and skipped counts by the map that owns the tag, a reason
 for each skipped PNG, and signatures for the map files that hold the edited pixels.
 
@@ -184,7 +247,8 @@ such as unavailable lightmap pages. [Importer source](scripts/blender/rrl_import
 |---|---|---|
 | Texture extraction | DXT1/3/5, A8, Y8, AY8, A8Y8, R5G6B5, A1R5G5B5, A4R4G4B4, X8R8G8B8, A8R8G8B8, V8U8, G8B8, P8 lightmaps and P8 bump maps | PNGs contain the first mip of LOD0. Cube faces keep their stored orientation. Supported volumes export one PNG per slice. DXT volumes and floating-point ARGBFP32, RGBFP32 and RGBFP16 are unsupported. P8 needs a validated palette, and P8 bump needs a recognised executable revision. |
 | Geometry and animation | Render models, skins and level geometry as glTF 2.0 binary files | Overlay animations and blend screens are skipped. Root motion is stored as metadata. |
-| Texture replacement | Emulator texture packs for the custom xemu build, or injection of same-size 2D DXT1/3/5 textures into a new disc copy | DXT1 injection requires opaque pixels. Cube-map injection, larger replacements and general disc repacking are outside the current implementation. |
+| xemu texture packs | Swizzled 2D textures, indexed P8 bump maps and lightmaps, supported linear HUD/menu textures, and six-face reflection cubes | Supported swizzled 2D and indexed textures also match when the game drops one or two top mip levels and both remaining dimensions are at least 4 pixels. Lightmaps are capped at 2×. Cubes need six equally sized faces. |
+| Disc injection | Native-size 2D DXT1/3/5 and supported uncompressed textures in a new disc copy | Larger on-disc textures, cube-map injection and general disc repacking are unsupported. |
 
 The [platform notes](documentation/platforms/halo2_xbox.md) document individual formats,
 validation and skip conditions. The [technical decisions](documentation/TECHNICAL_DECISIONS.md)

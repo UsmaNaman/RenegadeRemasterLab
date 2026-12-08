@@ -1,0 +1,91 @@
+From 9ec9e5a1867a147b6a2fe79591d7b61b7f24c474 Mon Sep 17 00:00:00 2001
+From: Usman Akram <102724070+UsmaNaman@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 11:37:13 +0000
+Subject: [PATCH] nv2a/vk: allow texture pack replacement of linear (rect)
+ textures
+
+Rect coordinates are in guest texels, so a replacement's size ratio is folded
+into texScale; replaced rect textures also get mipmaps.
+---
+ hw/xbox/nv2a/pgraph/vk/renderer.h | 1 +
+ hw/xbox/nv2a/pgraph/vk/shaders.c  | 4 ++++
+ hw/xbox/nv2a/pgraph/vk/texture.c  | 9 ++++++---
+ 3 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/hw/xbox/nv2a/pgraph/vk/renderer.h b/hw/xbox/nv2a/pgraph/vk/renderer.h
+index 7136363..70a33fc 100644
+--- a/hw/xbox/nv2a/pgraph/vk/renderer.h
++++ b/hw/xbox/nv2a/pgraph/vk/renderer.h
+@@ -224,6 +224,7 @@ typedef struct TextureBinding {
+     VkSampler sampler;
+     bool possibly_dirty;
+     bool replaced; /* image holds an RRL pack texture, not the guest shape */
++    float pack_scale; /* replacement width / guest width, for rect coords */
+     uint64_t hash;
+     unsigned int draw_time;
+     uint32_t submit_time;
+diff --git a/hw/xbox/nv2a/pgraph/vk/shaders.c b/hw/xbox/nv2a/pgraph/vk/shaders.c
+index 8554aab..874ff1c 100644
+--- a/hw/xbox/nv2a/pgraph/vk/shaders.c
++++ b/hw/xbox/nv2a/pgraph/vk/shaders.c
+@@ -474,6 +474,10 @@ static void update_shader_uniforms(PGRAPHState *pg)
+                                              ->key.state.color_format];
+         if (!f_basic.linear) {
+             scale = 1.0;
++        } else if (r->texture_bindings[i]->replaced) {
++            /* Rect coords are in guest texels; a bigger replacement needs them scaled.
++             * shortcut: assumes uniform x/y upscale, which RRL packs always are. */
++            scale *= r->texture_bindings[i]->pack_scale;
+         }
+ 
+         psh_values.texScale[i] = scale;
+diff --git a/hw/xbox/nv2a/pgraph/vk/texture.c b/hw/xbox/nv2a/pgraph/vk/texture.c
+index 98fdb36..b5cce8c 100644
+--- a/hw/xbox/nv2a/pgraph/vk/texture.c
++++ b/hw/xbox/nv2a/pgraph/vk/texture.c
+@@ -1426,7 +1426,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
+ 
+     /* Indexed textures are keyed with their palette mixed in (content_hash
+      * above), so a pack entry names one index/palette pair. */
+-    bool want_pack = content_hash && !f_basic.linear &&
++    bool want_pack = content_hash &&
+                      !state.cubemap && state.dimensionality == 2 &&
+                      pack_has(content_hash);
+     if (binding_found && !surface_to_texture &&
+@@ -1469,6 +1469,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
+         pack_load(r, content_hash, &state) :
+         NULL;
+     snode->replaced = pack != NULL;
++    snode->pack_scale = pack ? (float)pack->width / state.width : 1.0f;
+ 
+     VkColorFormatInfo vkf = kelvin_color_format_vk_map[state.color_format];
+     assert(vkf.vk_format != 0);
+@@ -1626,14 +1627,15 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
+         vk_mag_filter = vk_min_filter = VK_FILTER_NEAREST;
+     }
+ 
++    /* Guest rect textures have no mips; an RRL replacement of one does. */
+     bool mipmap_en =
+-        !f_basic.linear &&
++        (!f_basic.linear || pack) &&
+         !(min_filter == NV_PGRAPH_TEXFILTER0_MIN_BOX_LOD0 ||
+           min_filter == NV_PGRAPH_TEXFILTER0_MIN_TENT_LOD0 ||
+           min_filter == NV_PGRAPH_TEXFILTER0_MIN_CONVOLUTION_2D_LOD0);
+ 
+     bool mipmap_nearest =
+-        f_basic.linear || image_create_info.mipLevels == 1 ||
++        (f_basic.linear && !pack) || image_create_info.mipLevels == 1 ||
+         min_filter == NV_PGRAPH_TEXFILTER0_MIN_BOX_NEARESTLOD ||
+         min_filter == NV_PGRAPH_TEXFILTER0_MIN_TENT_NEARESTLOD;
+ 
+@@ -1777,6 +1779,7 @@ static void texture_cache_entry_init(Lru *lru, LruNode *node, const void *state)
+     snode->hash = 0;
+     snode->possibly_dirty = false;
+     snode->replaced = false;
++    snode->pack_scale = 1.0f;
+ }
+ 
+ static void texture_cache_release_node_resources(PGRAPHVkState *r, TextureBinding *snode)
+-- 
+2.52.0
+

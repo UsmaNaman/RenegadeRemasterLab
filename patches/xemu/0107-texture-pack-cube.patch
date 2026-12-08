@@ -1,0 +1,99 @@
+From 412849f060fdfb5383943168bf3a2f383638815a Mon Sep 17 00:00:00 2001
+From: Usman Akram <102724070+UsmaNaman@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 12:39:31 +0000
+Subject: [PATCH] nv2a/vk: allow texture pack replacement of cube maps
+
+A cube pack file is the usual header and six face-major mip chains; each face
+uploads to its own array layer.
+---
+ hw/xbox/nv2a/pgraph/vk/texture.c | 42 +++++++++++++++++---------------
+ 1 file changed, 23 insertions(+), 19 deletions(-)
+
+diff --git a/hw/xbox/nv2a/pgraph/vk/texture.c b/hw/xbox/nv2a/pgraph/vk/texture.c
+index b5cce8c..b5aef94 100644
+--- a/hw/xbox/nv2a/pgraph/vk/texture.c
++++ b/hw/xbox/nv2a/pgraph/vk/texture.c
+@@ -1151,9 +1151,10 @@ static void dump_texture(const TextureShape *s, bool linear, hwaddr offset,
+  */
+ typedef struct PackTexture {
+     uint32_t width, height, levels, shift;
++    uint32_t faces; /* 6 for a cube: face-major, each with its full mip chain */
+     VkFormat format;
+     uint32_t block_bytes; /* 0: 4 bytes per pixel, else per 4x4 block */
+-    size_t size;
++    size_t size; /* one face */
+     uint8_t *data; /* points into file */
+     gchar *file;
+ } PackTexture;
+@@ -1261,13 +1262,14 @@ static PackTexture *pack_load(PGRAPHVkState *r, uint64_t hash,
+         for (uint32_t l = 0; l < t->levels && l < 16; l++) {
+             t->size += pack_level_size(t, l);
+         }
++        t->faces = s->cubemap ? 6 : 1;
+         if (t->levels < 1 || t->levels > 16 ||
+             t->width != s->width << t->shift ||
+             t->height != s->height << t->shift) {
+             err = "size is not the guest size times a power of two";
+-        } else if (len != 16 + t->size) {
+-            err = "length does not match its levels";
+-        } else if (t->size > staging_size) {
++        } else if (len != 16 + t->faces * t->size) {
++            err = "length does not match its levels and faces";
++        } else if (t->faces * t->size > staging_size) {
+             err = "larger than the staging buffer";
+         }
+     }
+@@ -1290,24 +1292,27 @@ static void upload_pack_texture(PGRAPHState *pg, TextureBinding *binding,
+     VK_CHECK(vmaMapMemory(r->allocator,
+                           r->storage_buffers[BUFFER_STAGING_SRC].allocation,
+                           (void *)&mapped));
+-    memcpy(mapped, t->data, t->size);
++    memcpy(mapped, t->data, t->faces * t->size);
+ 
+     g_autofree VkBufferImageCopy *regions =
+-        g_malloc0_n(t->levels, sizeof(VkBufferImageCopy));
++        g_malloc0_n(t->faces * t->levels, sizeof(VkBufferImageCopy));
+     VkDeviceSize offset = 0;
+-    for (uint32_t l = 0; l < t->levels; l++) {
+-        uint32_t w = MAX(1, t->width >> l), h = MAX(1, t->height >> l);
+-        regions[l] = (VkBufferImageCopy){
+-            .bufferOffset = offset,
+-            .imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+-            .imageSubresource.mipLevel = l,
+-            .imageSubresource.layerCount = 1,
+-            .imageExtent = (VkExtent3D){ w, h, 1 },
+-        };
+-        offset += pack_level_size(t, l);
++    for (uint32_t f = 0; f < t->faces; f++) {
++        for (uint32_t l = 0; l < t->levels; l++) {
++            uint32_t w = MAX(1, t->width >> l), h = MAX(1, t->height >> l);
++            regions[f * t->levels + l] = (VkBufferImageCopy){
++                .bufferOffset = offset,
++                .imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++                .imageSubresource.mipLevel = l,
++                .imageSubresource.baseArrayLayer = f,
++                .imageSubresource.layerCount = 1,
++                .imageExtent = (VkExtent3D){ w, h, 1 },
++            };
++            offset += pack_level_size(t, l);
++        }
+     }
+     copy_staging_to_image(pg, binding, t->format, regions,
+-                          t->levels);
++                          t->faces * t->levels);
+ }
+ 
+ static void create_texture(PGRAPHState *pg, int texture_idx)
+@@ -1426,8 +1431,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
+ 
+     /* Indexed textures are keyed with their palette mixed in (content_hash
+      * above), so a pack entry names one index/palette pair. */
+-    bool want_pack = content_hash &&
+-                     !state.cubemap && state.dimensionality == 2 &&
++    bool want_pack = content_hash && state.dimensionality == 2 &&
+                      pack_has(content_hash);
+     if (binding_found && !surface_to_texture &&
+         (snode->draw_time || (possibly_dirty && content_hash != snode->hash)) &&
+-- 
+2.52.0
+

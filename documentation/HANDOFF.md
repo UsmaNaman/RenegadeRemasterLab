@@ -279,3 +279,180 @@ Each task is self-contained and needs no game data. Rules: `AGENTS.md`. One task
 - **Never:** read outside the repo; ship or fetch real dumps; download PCSX2.
 - **Done when:** all AGENTS.md checks pass; USAGE has a short PS2 section (dump in PCSX2 -> upscale ->
   pack -> enable "Load Textures" in PCSX2).
+
+## C16: palette-aware pack keys for Halo 2 lightmaps and bump maps (large) (done, merged 2026-11-21)
+- **Goal:** let `rrl upscale` and `rrl pack build` cover P8 textures: Halo 2's lightmaps (`p8`, palette per
+  bitmap from `ltmp`) and bump maps (`p8_bump`, fixed palette from `default.xbe`). The content
+  key RRL computes for them ignores the palette. xemu-vulkan already keys indexed textures by
+  `fast_hash(indices) ^ fast_hash(palette)` (texture.c); the lead is lifting its `!is_indexed` pack
+  restriction. RRL must produce the same key:
+  - **Indexed pack key (contract, do not change):** `xxh3_64(index_bytes) ^ xxh3_64(palette_bytes)`.
+    `index_bytes` is the same swizzled mip-chain prefix `candidate_hashes` already uses (1 byte per texel,
+    every plausible level count). `palette_bytes` is the palette exactly as decoded by RRL today: 256
+    entries x 4 bytes (B, G, R, A), 1024 bytes. Reject any other palette length with a clear error.
+- **Code:**
+  - `src/rrl/emulators/xemu_textures.py`: add `INDEXED_PACK_FORMATS = {"p8", "p8_bump"}` and
+    `indexed_candidate_hashes(raw, palette, fmt, width, height, levels) -> list[int]`. Leave
+    `PACK_FORMATS`, `content_hash` and `candidate_hashes` unchanged.
+  - Halo 2 adapter (`adapters/xbox_halo2/__init__.py`, the `_convert` block that sets `pack["xemu_hashes"]`):
+    for swizzled 2D `p8`/`p8_bump` bitmaps, record `xemu_hashes` from the palette already used to decode
+    them, and add `"xemu_key": "indexed"` to that metadata. Skips stay as they are today.
+  - `processors/upscale.py` `_skip_reason`: P8 lightmaps and `p8_bump` are no longer skipped **when they
+    have `xemu_hashes`**; without hashes keep today's reasons. `v8u8`/`g8b8` stay skipped.
+    After upscaling a `p8_bump` image, run it through `rrl.processors.normals.fix` before it is recorded.
+  - Pack writer: write `p8_bump` replacements uncompressed (`RRT1`, see `write_pack_texture`/`pack_texture`;
+    BC1 visibly damages normal maps). Everything else keeps today's BC choice.
+- **Tests:** synthetic only. Known-answer test for the key (compute expected with `xxhash` directly);
+  palette-length rejection; adapter fixture with a fake `p8` lightmap and a `p8_bump` bitmap gets
+  `xemu_hashes` + `xemu_key`; upscale no longer skips them when hashed and still skips when not; bump output
+  is unit length (reuse C14's tolerance); pack writes `RRT1` for `p8_bump` and BC for others. Existing tests
+  that assert lightmaps/bump maps have no `xemu_hashes` (e.g. `test_halo2_lightmaps.py:150`) must be
+  retargeted to the new behaviour: that is expected, not a reason to stop.
+- **Never:** read outside the repo; touch `patches/xemu/` (the lead owns the xemu side); change the key.
+- **Done when:** all AGENTS.md checks pass; ADR-0009 in TECHNICAL_DECISIONS.md gets a short "indexed
+  pack key" paragraph; USAGE notes that lightmaps and bump maps are packable once the xemu side lands.
+
+## C17: pack keys for linear (unswizzled) textures: HUD, crosshairs, menu images (done, merged 2026-11-21)
+- **Goal:** 621+ unique Halo 2 textures are linear `a8r8g8b8` (HUD, crosshairs, map previews) and get no
+  `xemu_hashes`, because `_convert` only hashes `not b.linear`. The lead is lifting xemu's `!linear` pack
+  restriction. RRL must produce xemu's key for them:
+  - **Linear key (contract):** `xxh3_64(raw[:pitch * height])`, one level only, where
+    `pitch = ceil(width * bytes_per_pixel / 64) * 64` (the adapter's existing `LINEAR_PITCH` rule; xemu's dump
+    index confirms e.g. 512 px x 2 bytes -> pitch 1024). Use `texture_length(..., pitch=pitch)`.
+  - Only non-DXT `PACK_FORMATS` (linear DXT does not exist on NV2A). Not indexed formats.
+- **Code:** the hashing block in `adapters/xbox_halo2/__init__.py` `_convert`; reuse `texture_length` /
+  `content_hash`. Linear textures have one level: record exactly one key. Pack writer: a linear texture may be
+  non-power-of-two (e.g. 220x207); xemu accepts guest size x 2^n, so `pack_texture` must accept that (check its
+  current power-of-two assertion and relax it only for the guest-size multiple rule it already states).
+- **Tests:** synthetic linear fixture (non-power-of-two width so padding matters) gets the expected key;
+  swizzled behaviour unchanged; `rrl upscale --packable-only` now includes it; pack file for a 3x5 guest at 4x.
+  Retarget `test_halo2_bitmaps.py` line ~243 (`"xemu_hashes" not in ... # linear`) to the new behaviour.
+- **Never:** read outside the repo; touch `patches/xemu/`.
+- **Done when:** all AGENTS.md checks pass; ADR-0009 notes the linear key.
+
+## C18: `rrl pack build --max-side N` (size cap at pack time) (done, merged 2026-11-21)
+- **Goal:** cap pack texture size without re-upscaling: smaller packs stutter less (owner's Cairo scene) and
+  uncompressed `p8_bump` (RRT1) packs are large. Add `--max-side N` (default: none = today's behaviour).
+- **Behaviour:** before writing a texture whose image side exceeds N, halve it (Lanczos) until both sides are
+  <= N but never below the guest size (keep the guest x 2^n rule). For `p8_bump` images, run
+  `rrl.processors.normals.fix` after resizing (resampling shortens normals). Report how many were reduced.
+  Also add `--bump-max-side N` that applies only to `p8_bump` (so colour textures can stay 4x while normal
+  maps are capped); when both are set, the smaller wins for bump maps.
+- **Placement:** `cmd_pack_build` in `cli/main.py` plus a small helper next to `pack_texture`.
+- **Tests:** synthetic: 2048 image with N=1024 -> 1024 file header; never below guest size; bump output unit
+  length after resize; default unchanged (byte-identical pack to today for a fixture).
+- **Never:** read outside the repo; modify the input images folder.
+- **Done when:** all AGENTS.md checks pass; USAGE documents both options.
+
+## C19: `rrl pack coverage DUMP_DIR PACK_DIR` (what the game loaded vs what the pack replaces) (done, merged 2026-11-21)
+- **Goal:** one command that tells the lead how much of what the game actually drew is covered by a pack.
+- **Input:** an xemu texture dump folder (`XEMU_TEXTURE_DUMP_DIR`). Its `index.tsv` is tab-separated with this
+  header (one row per dumped texture, appended across runs, so de-duplicate by `hash`):
+  `hash raw_hash color_format width height depth levels min_mip max_mip cubemap linear pitch length
+  palette_length vram_offset` (hash columns are 16 lowercase hex digits; vram_offset like `0x321c000`).
+  Pack files are `<hash>.rgba` in PACK_DIR.
+- **Output:** totals and a table by `color_format` (NV2A number, from xemu's nv2a_regs.h; map to names:
+  swizzled 0x00 y8, 0x01 ay8, 0x02 a1r5g5b5, 0x04 a4r4g4b4, 0x05 r5g6b5, 0x06 a8r8g8b8, 0x07 x8r8g8b8,
+  0x0B p8, 0x19 a8, 0x1A a8y8, 0x28 g8b8; DXT 0x0C dxt1, 0x0E dxt3, 0x0F dxt5; linear 0x10 a1r5g5b5,
+  0x11 r5g6b5, 0x12 a8r8g8b8, 0x13 y8, 0x1B ay8, 0x1D a4r4g4b4, 0x1E x8r8g8b8, 0x1F a8, 0x20 a8y8; others
+  print as hex), split by cubemap/linear: dumped, covered,
+  uncovered. Ignore linear 640x480 entries (frame copies) in a separate "render targets" line. If the RRL
+  database has an extracted artifact whose `xemu_hashes` contains an uncovered hash, list its logical path
+  (that texture is packable but missing from the pack); otherwise count it as "unknown to RRL".
+  `--json` for machine output.
+- **Placement:** `src/rrl/emulators/pack_coverage.py` plus CLI wiring.
+- **Tests:** synthetic dump folders and packs: dedupe, format names, cube/linear split, render-target rule,
+  DB lookup with a temp workspace, malformed rows -> clear error with line number, truncated last line tolerated.
+- **Never:** read outside the repo or the given folders.
+- **Done when:** all AGENTS.md checks pass; USAGE documents it next to the launcher workflow.
+
+## C20: cube map packs (reflections): keys, upscale and 6-face payload
+- **Goal:** Halo 2's cube maps (DXT1 and a8r8g8b8/x8r8g8b8 env maps: armour, glass, metal) get replaced like
+  2D textures. The lead is writing the xemu side (patch 0107) to this exact contract in parallel.
+- **xemu contract (fixed; do not change):** the key is `content_hash` over `texture_length(fmt, w, h, levels,
+  cube=True)` bytes of the raw guest data. That is all six faces, each with its full mip chain, each face padded to
+  `CUBE_FACE_ALIGNMENT`, faces in order 0..5 (+X, -X, +Y, -Y, +Z, -Z; this is the exported `_face0`..`_face5`
+  order). Candidate keys over level counts work exactly as for 2D (`candidate_hashes` semantics).
+  The pack file is the usual 16-byte header (magic, width, height, levels; width/height are ONE face) and then
+  face 0's full mip chain, face 1's, ... face 5's. Faces are not padded, and all faces share one magic: RRB3 if any
+  face has alpha < 255, else RRB1; RRT1 is not needed for cubes. xemu treats a texture as a cube from its guest
+  state and rejects a file whose length is not 16 + 6 x one face's chain.
+- **Extraction:** record `xemu_hashes` for cube bitmaps in the swizzled PACK_FORMATS (DXT and 32-bit) on every
+  face artifact, plus `cube_face: N` and the same `xemu_key: "cube"`. Keep 2D, linear and indexed keys unchanged.
+- **Upscale:** `--packable-only` must include cube faces. Upscale each face separately. All six faces must end up
+  the same size; if MAX_SIDE forces a downgrade on one, apply it to all six.
+- **Pack build:** group faces by key and write one cube file per key once all six PNGs exist. Report
+  "cube maps: N packed, M incomplete" and skip incomplete ones (do not write partial files). `--max-side` applies
+  per face. Seams are a known limitation; note it in USAGE.
+- **Coverage (C19):** no change needed, but add a test that a cube key built by the new code shows as covered.
+- **Placement:** `xemu_textures.py` (a `pack_cube_texture` alongside `pack_texture`), the Halo 2 adapter's
+  `_convert`, `processors/upscale.py`, `cli/main.py`.
+- **Tests (synthetic):** a known 6-face DXT1 cube with mips. Check the key equals XXH3 over the padded span
+  (computed independently in the test), payload layout and length, alpha in one face forces RRB3 for all,
+  incomplete cube skipped, mismatched face sizes rejected, existing 2D/indexed/linear tests untouched.
+- **Never:** read outside the repo; touch patches/xemu/.
+- **Done when:** all AGENTS.md checks pass; USAGE and DEVELOPMENT_LOG updated.
+
+## C21: keys for textures bound with the top mip level dropped (streaming / distance)
+- **Finding (lead, Cairo Station dump):** Halo 2 often binds a bitmap starting at mip 1 (or 2): the guest sees a
+  texture of `w>>k` x `h>>k` whose data is the original mips k..N. Example: `lord_hood_badging_00` is 256x256 DXT5
+  in RRL, but was drawn as 128x128, 6 levels, length 21840; the alpha matched within 0.33/255. xemu hashes exactly that
+  shorter chain, so no RRL key matches and the texture stays original.
+- **Goal:** record keys for those sub-chains and pack them, so dropped-mip bindings are replaced too.
+- **Keys:** for every texture that gets 2D `xemu_hashes` today (swizzled PACK_FORMATS and indexed), for k = 1 and 2
+  (only while `w>>k` and `h>>k` are both >= 4 and the texture has more than k mips), compute keys over the bytes of
+  mips k..N. Use the same candidate-level-count rule as `candidate_hashes` on that sub-chain, and the same palette
+  XOR for indexed. Store them in metadata as `xemu_sub_hashes: {"1": [...], "2": [...]}`, and leave
+  `xemu_hashes` unchanged. Linear and cube textures are excluded.
+- **Pack build:** for each sub-key write a file for guest size `(w>>k, h>>k)`. Use the same replacement image,
+  downscaled by 2^k (Lanczos; keep the bump `normals.fix` and the lightmap RRT1 2x rule, relative to the smaller
+  guest), so the replacement stays at the same multiple of the guest the game actually bound. Respect
+  `--max-side`/`--bump-max-side`. Report "sub-mip keys: N written".
+- **Coverage (C19):** count a dumped hash found in `xemu_sub_hashes` as known (list it as packable if it is missing
+  from the pack).
+- **Tests (synthetic):** a 16x16 DXT1 with 5 mips. The k=1 key equals XXH3 over its mips 1..4 bytes, computed
+  independently, and the pack file has guest 8x8 with a power-of-two image. Also: indexed sub-key with palette
+  XOR, k skipped when too small, existing key lists unchanged, coverage sees sub-keys.
+- **Never:** read outside the repo; touch patches/xemu/.
+- **Done when:** all AGENTS.md checks pass; USAGE and DEVELOPMENT_LOG updated.
+
+## C22: adapter-owned "do not upscale" rules
+- **Why:** `processors/upscale.py` `_skip_reason` hard-codes two Halo 2 rules: `*vector*` cube maps
+  (unit-vector lookup tables) and `*meter*` bitmaps under `/hud/` (fill-order ramps the game thresholds).
+  CLAUDE.md says enhancement code has no platform-specific file handling, so these belong in the adapter.
+- **Goal:** the Halo 2 adapter flags such textures at extract time, and `rrl upscale` honours a generic
+  flag. The visible behaviour stays the same.
+- **Extract (xbox_halo2 `_convert`):** add metadata `"upscale": "skip"` and `"upscale_reason": "<text>"` for
+  (a) cube maps whose bitmap tag name contains `vector` (reason "vector lookup cube map") and
+  (b) 2D bitmaps whose tag path has a `hud` directory component and `meter` in the tag's own name (reason "HUD
+  meter ramp"). Put the match rules in one small module-level table (a tuple of (predicate, reason)), so more can
+  be added in one place. Keep `xemu_hashes` (coverage must still see them as known).
+- **Upscale:** `_skip_reason` returns `meta["upscale_reason"]` when `meta.get("upscale") == "skip"`. Remove
+  the two name-based rules and the `name` parameter if nothing else needs it. Keep the existing tests'
+  intent: rewrite `test_vector_lookup_cubes_are_not_upscaled` and `test_hud_meter_ramps_are_not_upscaled`
+  around the metadata flag. Add an adapter test (synthetic bitmap tags) for both rules plus one negative case.
+- **Pack build:** no change. A skipped texture has no upscaled PNG, so it counts as missing and stays original.
+- **Never:** read outside the repo; touch patches/xemu/.
+- **Done when:** all AGENTS.md checks pass; USAGE (the upscale section) and DEVELOPMENT_LOG are updated.
+
+## C23: README walkthrough for the xemu texture-pack remaster
+- **Why:** the README covers extract, upscale, inject and Blender, but not the main result so far: a whole-game
+  texture pack for the patched xemu. A new user cannot get from a disc to a remastered game from the README.
+- **Goal:** a README section "Build an xemu texture pack" that a new user can follow end to end, plus a short
+  current-status note. Docs only.
+- **Content (copy facts from the docs; claim nothing they don't support):**
+  - Prerequisites: the `packs` extra, the local Real-ESRGAN executable (`rrl.toml` `upscaler`), and a patched
+    xemu built from `patches/xemu/` (link to `patches/xemu/README.md`; never link a binary).
+  - Steps, with exact flags checked against `--help`: `rrl extract <src> --only textures --export DIR` →
+    `rrl upscale <src> --export DIR --out UP --packable-only` → `rrl pack build <src> UP PACK` →
+    run xemu with `XEMU_TEXTURE_PACK_DIR=PACK` → optional `rrl pack coverage DUMP PACK` with
+    `XEMU_TEXTURE_DUMP_DIR`.
+  - What gets replaced and what is deliberately left original: summarise
+    `documentation/platforms/halo2_xbox_remaster.md` in a few lines and link it.
+  - Disk and time notes, taken from DEVELOPMENT_LOG figures (pack about 15 GB; build about 10 min on an M1 Pro).
+- **Also:** check that `documentation/USAGE.md` and the README don't contradict each other, and fix the README
+  "Formats and limits" section if it is out of date with respect to linear, cube and sub-mip packs.
+- **Never:** use the game's name as a heading, title or branding (descriptive use only, as C1 says); add images;
+  link game data, BIOS or binaries; read outside the repo; touch patches/xemu/.
+- **Done when:** every command shown exists with those flags (`uv run rrl ... --help`), all AGENTS.md checks
+  pass, and DEVELOPMENT_LOG is updated.

@@ -1,0 +1,29 @@
+From 403005bef03d0a455ddd35c9fa5a82647af19039 Mon Sep 17 00:00:00 2001
+From: Usman Akram <102724070+UsmaNaman@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 15:33:53 +0000
+Subject: [PATCH] nv2a/vk: default MoltenVK fast-math off on macOS
+
+Metal fast-math ignores precise, so two passes can disagree on depth and an
+equal-depth pass fails along near geometry (Halo 2 scope darkening ends in a
+staircase). A value the user sets in MVK_CONFIG_FAST_MATH_ENABLED still wins.
+---
+ hw/xbox/nv2a/pgraph/vk/instance.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/hw/xbox/nv2a/pgraph/vk/instance.c b/hw/xbox/nv2a/pgraph/vk/instance.c
+index 5190d1f..295064b 100644
+--- a/hw/xbox/nv2a/pgraph/vk/instance.c
++++ b/hw/xbox/nv2a/pgraph/vk/instance.c
+@@ -201,6 +201,9 @@ static bool create_instance(PGRAPHState *pg, Error **errp)
+     VkResult result;
+ 
+ #ifdef __APPLE__
++    /* Metal fast-math ignores `precise`, so passes disagree on depth and
++     * equal-depth passes fail (Halo 2 scope staircase). A user value wins. */
++    g_setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", FALSE);
+     result = init_volk_apple();
+ #else
+     result = volkInitialize();
+-- 
+2.56.1
+

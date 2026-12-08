@@ -1,0 +1,31 @@
+From faf394e583948a5eaff07ca968cb98bf5eb51f08 Mon Sep 17 00:00:00 2001
+From: Usman Akram <102724070+UsmaNaman@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 14:38:59 +0000
+Subject: [PATCH] nv2a/vk: allow texture pack replacement of indexed textures
+
+The content hash of an indexed texture already mixes in its palette,
+so a pack entry names one index/palette pair (RRL brief C16).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hw/xbox/nv2a/pgraph/vk/texture.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/hw/xbox/nv2a/pgraph/vk/texture.c b/hw/xbox/nv2a/pgraph/vk/texture.c
+index b6c0ce1..98fdb36 100644
+--- a/hw/xbox/nv2a/pgraph/vk/texture.c
++++ b/hw/xbox/nv2a/pgraph/vk/texture.c
+@@ -1424,7 +1424,9 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
+                      content_hash, raw_hash);
+     }
+ 
+-    bool want_pack = content_hash && !f_basic.linear && !is_indexed &&
++    /* Indexed textures are keyed with their palette mixed in (content_hash
++     * above), so a pack entry names one index/palette pair. */
++    bool want_pack = content_hash && !f_basic.linear &&
+                      !state.cubemap && state.dimensionality == 2 &&
+                      pack_has(content_hash);
+     if (binding_found && !surface_to_texture &&
+-- 
+2.52.0
+

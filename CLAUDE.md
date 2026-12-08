@@ -5,7 +5,7 @@ video games the owner legally owns. Developed privately for now; open source (GP
 foundation is stable.
 
 ## Current phase
-**Phase 1: Foundation (milestone M1).** Status and history live in `documentation/DEVELOPMENT_LOG.md`.
+**Phases 2-3: Halo 2 on the owner's Mac** (Phase 1 done 2026-11-15). Status and history live in `documentation/DEVELOPMENT_LOG.md`.
 Roadmap: `ROADMAP.md`. Read both at the start of every session.
 
 ## Hardware and environment

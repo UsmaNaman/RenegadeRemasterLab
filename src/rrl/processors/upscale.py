@@ -18,6 +18,7 @@ from PIL import Image
 
 from rrl.core.extraction import _safe_relpath
 from rrl.core.hashing import sha256_file
+from rrl.processors import normals
 from rrl.processors.textures import to_png
 from rrl.store.blobs import blob_path, put_bytes
 
@@ -94,13 +95,16 @@ def _inside(root: Path, logical_path: str) -> Path:
 
 def _skip_reason(meta: dict[str, Any], adapter_id: str | None, packable_only: bool) -> str | None:
     fmt = meta.get("format")
+    if meta.get("upscale") == "skip":  # the adapter knows these pixels are data, not a picture
+        return str(meta.get("upscale_reason", "adapter asked to skip"))
     if meta.get("type") == "3d" or "slice" in meta:
         return "3D texture slice"
-    if fmt in ("p8_bump", "v8u8", "g8b8"):
+    hashes = meta.get("xemu_hashes")
+    if fmt in ("v8u8", "g8b8") or (fmt == "p8_bump" and not hashes):
         return f"{fmt} bump/normal map"
-    if fmt == "p8" and adapter_id == "xbox.halo2":
+    if fmt == "p8" and adapter_id == "xbox.halo2" and not hashes:
         return "P8 lightmap"
-    if packable_only and not meta.get("xemu_hashes"):
+    if packable_only and not hashes:
         return "no xemu pack hashes"
     return None
 
@@ -111,7 +115,7 @@ def _exported_textures(
     export: Path,
     only: tuple[str, ...],
     packable_only: bool,
-) -> dict[str, list[tuple[int, str]]]:
+) -> dict[str, list[tuple[int, str, bool]]]:
     rows = conn.execute(
         "SELECT a.id, a.logical_path, a.blob_sha256, a.metadata_json, o.adapter_id FROM artifact a"
         " LEFT JOIN edge e ON e.artifact_id = a.id AND e.role = 'output'"
@@ -120,7 +124,8 @@ def _exported_textures(
         " ORDER BY a.logical_path, a.id DESC",
         (source_id,),
     )
-    groups: dict[str, list[tuple[int, str]]] = {}
+    groups: dict[str, list[tuple[int, str, bool]]] = {}
+    cube_sizes: dict[str, tuple[int, int]] = {}
     for name, history in groupby(rows, lambda row: str(row["logical_path"])):
         if only and not name.startswith(only):
             continue
@@ -133,12 +138,17 @@ def _exported_textures(
         row = next((r for r in history if r["blob_sha256"] == sha), None)
         if row is None:
             raise ValueError(f"{name} does not match an extracted blob for source {source_id}")
-        if reason := _skip_reason(
-            json.loads(row["metadata_json"]), row["adapter_id"], packable_only
-        ):
+        meta = json.loads(row["metadata_json"])
+        if reason := _skip_reason(meta, row["adapter_id"], packable_only):
             print(f"skipped {name}: {reason}")
             continue
-        groups.setdefault(sha, []).append((row["id"], name))
+        if meta.get("xemu_key") == "cube":
+            # Equal source dimensions give every face the same max-side fallback, even
+            # when individual faces are cache hits or go through different backend batches.
+            with Image.open(path, formats=["PNG"]) as face:
+                if cube_sizes.setdefault(meta["xemu_hashes"][0], face.size) != face.size:
+                    raise ValueError(f"{name}: cube faces must have the same dimensions")
+        groups.setdefault(sha, []).append((row["id"], name, meta.get("format") == "p8_bump"))
     return groups
 
 
@@ -171,10 +181,16 @@ def _record(
     sha: str,
     scale: int,
     model: str,
+    normal_fix_input: str | None,
 ) -> None:
-    meta = json.dumps(
-        {"source_artifact_id": source_artifact, "scale": scale, "model": model}, sort_keys=True
-    )
+    metadata: dict[str, Any] = {
+        "source_artifact_id": source_artifact,
+        "scale": scale,
+        "model": model,
+    }
+    if normal_fix_input is not None:
+        metadata["normal_fix_input_sha256"] = normal_fix_input
+    meta = json.dumps(metadata, sort_keys=True)
     with conn:
         # A concurrent resume may already have registered this exact derivation.
         conn.execute("BEGIN IMMEDIATE")
@@ -264,24 +280,45 @@ def upscale_export(
     groups = _exported_textures(conn, source_id, export, only, packable_only)
     out.mkdir(parents=True, exist_ok=True)
     # Stored results also cover aliases added later and outputs lost after an interruption.
-    cached = {
-        (original, factor): result
-        for original, factor, result in conn.execute(
-            "SELECT a.blob_sha256, json_extract(e.metadata_json, '$.scale'), e.blob_sha256"
-            " FROM artifact e JOIN artifact a ON a.id = json_extract(e.metadata_json,"
-            " '$.source_artifact_id') WHERE e.kind = 'enhanced' AND e.source_id = ?"
-            " AND json_extract(e.metadata_json, '$.model') = ? ORDER BY e.id",
-            (source_id, model),
-        )
-    }
+    cached: dict[tuple[str, int], str] = {}
+    fixed: dict[str, str] = {}
+    for original, factor, fix_input, result in conn.execute(
+        "SELECT a.blob_sha256, json_extract(e.metadata_json, '$.scale'),"
+        " json_extract(e.metadata_json, '$.normal_fix_input_sha256'), e.blob_sha256"
+        " FROM artifact e JOIN artifact a ON a.id = json_extract(e.metadata_json,"
+        " '$.source_artifact_id') WHERE e.kind = 'enhanced' AND e.source_id = ?"
+        " AND json_extract(e.metadata_json, '$.model') = ? ORDER BY e.id",
+        (source_id, model),
+    ):
+        # Bump and colour aliases share one backend result, including across separate runs.
+        cached[original, factor] = fix_input or result
+        if fix_input:
+            fixed[fix_input] = result
     written = resumed = processed = 0
 
-    def mirror(sha: str, factor: int, result: str) -> None:
+    def fixed_blob(upscaled: str) -> str:
+        if upscaled not in fixed:
+            with Image.open(blob_path(store, upscaled), formats=["PNG"]) as image:
+                fixed[upscaled] = put_bytes(conn, store, to_png(normals.fix(image)), "image/png")
+        return fixed[upscaled]
+
+    def mirror(texture: Texture, upscaled: str) -> None:
         nonlocal written, resumed
-        for artifact_id, name in groups[sha]:
+        for artifact_id, name, fix_normals in groups[texture.path.name]:
+            result = fixed_blob(upscaled) if fix_normals else upscaled
             dest = _inside(out, name)
             # Commit lineage before publication so a retry can recover a missing mirror.
-            _record(conn, source_id, op_id, artifact_id, name, result, factor, model)
+            _record(
+                conn,
+                source_id,
+                op_id,
+                artifact_id,
+                name,
+                result,
+                texture.scale,
+                model,
+                upscaled if fix_normals else None,
+            )
             if _publish(blob_path(store, result), dest, result):
                 written += 1
             else:
@@ -289,17 +326,14 @@ def upscale_export(
 
     pending: list[Texture] = []
     for sha in groups:
-        original = blob_path(store, sha)
-        texture = _texture(original, scale, max_side)
-        factor = texture.scale
-        if result := cached.get((sha, factor)):
-            mirror(sha, factor, result)
+        texture = _texture(blob_path(store, sha), scale, max_side)
+        if result := cached.get((sha, texture.scale)):
+            mirror(texture, result)
         else:
             pending.append(texture)
 
     for batch in batched(pending, 200):
         for texture, data in zip(batch, upscale_batch(backend, model, batch, out), strict=True):
-            result = put_bytes(conn, store, data, "image/png")
-            mirror(texture.path.name, texture.scale, result)
+            mirror(texture, put_bytes(conn, store, data, "image/png"))
             processed += 1
     print(f"upscaled {processed} unique textures; wrote {written} PNGs, resumed {resumed} in {out}")

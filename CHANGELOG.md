@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0a4] - 2026-12-08
 
-Whole-game Halo 2 texture packs, checked in play on an M1 Pro.
+The whole of Halo 2 now gets a texture pack, and I've played it on my M1 Pro to check the fixes below.
 
 ### Added
 
@@ -59,7 +59,7 @@ Whole-game Halo 2 texture packs, checked in play on an M1 Pro.
 
 ## [0.1.0a1] - 2026-11-19
 
-First public alpha.
+First public alpha: the Halo 2 extraction and texture workflows I'd been using privately.
 
 ### Added
 

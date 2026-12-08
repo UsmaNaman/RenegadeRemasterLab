@@ -2,11 +2,19 @@
 
 Newest first. Each entry covers what was done, what was decided, and what is next.
 
+## 2026-12-08: v0.1.0a4 published (lead)
+- `scripts/publish.py` squashed master onto public a3 as one commit (`ccdbcbd`, no-reply identity); the audit
+  of that commit found nothing. Tag `v0.1.0a4` pushed, and a GitHub pre-release page made from the CHANGELOG
+  (the first release page; a1-a3 have tags only).
+- CI: the first run lost its macOS jobs to GitHub runner capacity (never started or cancelled). After a re-run
+  of those jobs, all 6 jobs passed on both the main and the tag run.
+- **Next:** play more levels (snow, foliage, High Charity, Gravemind) with pack coverage checks; then compare
+  upscale models per texture category.
+
 ## 2026-12-08: battle rifle scope confirmed (owner)
 - Owner played pack v11 with a controller from the Desktop launcher (fast-math off). The battle rifle zoom looks
   right: the scope fix (patch 0108 plus original scope masks) is confirmed by eye.
 - Reflective surfaces (cube-map reflections) also look right to the owner; no seams reported.
-- **Next:** publish v0.1.0a4 (version bumped, CHANGELOG written).
 
 ## 2026-11-26: v11 spot check on Outskirts (lead)
 - Booted dev xemu with v11 via `h2.sh` (keyboard config, `-snapshot`) and resumed the owner's save: Outskirts

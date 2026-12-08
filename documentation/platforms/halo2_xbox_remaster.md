@@ -41,7 +41,7 @@ on a live texture dump (`XEMU_TEXTURE_DUMP_DIR`).
 - Scope darkening needs `MVK_CONFIG_FAST_MATH_ENABLED=0`: Metal fast-math breaks xemu's depth precision on
   MoltenVK and draws a staircase. No measurable frame-time cost.
 - Owner play session (10 min, Cairo Station): no visual faults found across 31 sampled frames.
+- Pack v11 (2026-12-08, owner, controller): battle rifle scope and cube-map reflections look right; no seams.
 
 ## Open
-- Visual check of cube seams on strongly reflective surfaces.
 - Sharper text needs an engine or emulator text hook (parked).

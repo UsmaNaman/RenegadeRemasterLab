@@ -128,10 +128,10 @@ document.querySelectorAll("[data-mode]").forEach(button => {
 new ResizeObserver(renderDisc).observe(canvas);
 
 const stages = [
-  ["Identify your source", "Register a disc image you dumped yourself. RRL records its SHA-256 hash and reads its layout, maps and tags while keeping the original intact.", "uv run rrl inspect 1"],
-  ["Export editable assets", "Select a map and export its textures as PNGs. Models, level geometry and supported animations open in Blender as binary glTF files.", "uv run rrl extract 1 --only ascension textures models levels animations --export ../rrl-exports"],
-  ["Upscale the textures", "Run a local Real-ESRGAN installation on the exported PNGs. RRL keeps their alpha channels and records the model and scale used for each result.", "uv run rrl upscale 1 --export ../rrl-exports --out ../rrl-upscaled"],
-  ["Build a texture pack", "Give higher-resolution textures to a patched xemu while playing the original image. For native-size edits, RRL can also write and validate a separate disc copy.", "uv run rrl pack build 1 ../rrl-upscaled ../rrl-pack"]
+  ["Identify your source", "Start with a disc image you dumped yourself. RRL hashes it, reads its layout, maps and tags, and never writes to it.", "uv run rrl inspect 1"],
+  ["Export editable assets", "Pick a map and get its textures out as PNGs. Models, level geometry and the animations RRL understands come out as glTF files you can open in Blender.", "uv run rrl extract 1 --only ascension textures models levels animations --export ../rrl-exports"],
+  ["Upscale the textures", "Run Real-ESRGAN over the PNGs on your own machine. Alpha is kept, and every result remembers which model and scale made it. Textures the game uses as data, such as HUD meters, are left alone.", "uv run rrl upscale 1 --export ../rrl-exports --out ../rrl-upscaled"],
+  ["Build a texture pack", "Bundle the upscaled textures into a pack that a patched xemu loads while you play the original disc. For native-size edits, RRL can instead write a separate, re-signed disc copy.", "uv run rrl pack build 1 ../rrl-upscaled ../rrl-pack"]
 ];
 const panel = document.querySelector("#stage");
 document.querySelectorAll("[data-step]").forEach(button => {

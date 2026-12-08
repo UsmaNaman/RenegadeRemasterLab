@@ -1,12 +1,13 @@
 # Contributing to RRL
 
-Thanks for helping. Read [LEGAL.md](LEGAL.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first.
+Thanks for wanting to help. RRL is mostly a one-person project so far, so issues and small pull
+requests are very welcome. Please read [LEGAL.md](LEGAL.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 
-## The absolute rule
+## The one rule I won't bend
 
-Never commit, attach, paste or link to copyrighted game data, keys, BIOS/firmware dumps,
-or sites that host them. That includes test fixtures: tests build tiny synthetic byte blobs
-at run time. Pull requests or issues that break this rule are closed, and the content removed.
+Don't commit, attach, paste or link to copyrighted game data, keys, BIOS/firmware dumps, or
+sites that host them. That goes for test fixtures too: the tests build tiny fake byte blobs at
+run time. I'll close any pull request or issue that breaks this and remove the content.
 A pre-commit hook and CI (`scripts/check_no_game_data.py`) block disc images, console
 executables, known magic bytes and files over 1 MiB.
 
@@ -42,7 +43,7 @@ This adds a `Signed-off-by: Your Name <you@example.com>` line. Use your real nam
 
 ## Writing an adapter
 
-Adapters teach RRL about a platform or game. Import only from `rrl.api`; everything else is
+An adapter is how RRL learns about a platform or a game. Import only from `rrl.api`; everything else is
 internal. An adapter is a class with `id`, `name`, `version`, `api_version` (= `rrl.api.API_VERSION`)
 and `capabilities` class attributes, plus `identify(source) -> Match | None`. Declare only
 capabilities you implement: RRL checks them at load time and disables adapters that lie.

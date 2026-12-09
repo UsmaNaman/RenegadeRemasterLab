@@ -6,43 +6,56 @@
   <meta name="theme-color" content="#0c100e">
   <meta name="description" content="Renegade Remaster Lab: my open-source toolkit for pulling apart and remastering games I own, starting with Halo 2 on the original Xbox.">
   <title>Renegade Remaster Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script src="lab.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="header"><div class="shell bar">
-  <a class="brand" href="#main" aria-label="Renegade Remaster Lab home"><i aria-hidden="true">RRL</i><span>Renegade<br>Remaster Lab</span></a>
+<header class="header"><div class="container bar">
+  <a class="brand" href="#main" aria-label="Renegade Remaster Lab home"><i aria-hidden="true">RRL</i><span>Renegade Remaster Lab</span></a>
   <nav aria-label="Main navigation"><a href="#toolkit">Toolkit</a><a href="#setup">Quick start</a><a class="repo" href="https://github.com/UsmaNaman/RenegadeRemasterLab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 2 12l6 7m8-14 6 7-6 7m-3-16-2 20"/></svg>Source code</a></nav>
 </div></header>
 <main id="main">
-  <section class="hero shell" aria-labelledby="hero-title">
-    <div class="intro"><h1 id="hero-title">Preserve.<br>Enhance.<br><em>Reimagine.</em></h1>
-      <p class="summary">I built this to give my own Halo 2 disc sharper textures on my Mac, without touching the original. It pulls the game apart, upscales what it finds, and hands the result to a patched xemu. It's an alpha, and Halo 2 is the only game it handles properly so far.</p>
-      <div class="actions"><a class="primary" href="#setup"><span aria-hidden="true">›_</span> Try it</a><a class="secondary" href="#toolkit">How it works</a></div>
+  <section class="hero" aria-labelledby="hero-title"><div class="container hero-grid">
+    <div class="intro">
+      <h1 id="hero-title">Sharper textures from your own disc.</h1>
+      <p class="lead">I built it to upscale my own disc’s textures for xemu. It’s an alpha, it only handles Halo&nbsp;2 so far, and it never writes to your disc.</p>
+      <div class="actions"><a class="btn btn--primary" href="#setup">Try it</a><a class="btn btn--secondary" href="#toolkit">How it works</a></div>
     </div>
-    <figure class="viewer"><div class="screen">
-      <div class="readout"><span class="target" aria-hidden="true"></span>Media viewer</div>
-      <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
-      <canvas id="disc" width="600" height="490" role="img" aria-label="Illustrated optical disc with a reflective surface">Synthetic optical disc illustration.</canvas>
-      <div class="scale" aria-hidden="true"></div>
-    </div><figcaption><span class="caption">Optical disc study</span><div class="switch" role="group" aria-label="Disc view"><button type="button" aria-pressed="true" data-mode="surface">Surface</button><button type="button" aria-pressed="false" data-mode="mesh">Mesh</button></div></figcaption></figure>
-  </section>
-  <div class="strip"><dl class="shell facts"><div><dt>Release</dt><dd>v0.1.0a4 <small>Alpha</small></dd></div><div><dt>First target</dt><dd>Original Xbox</dd></div><div><dt>Development platform</dt><dd>Apple Silicon</dd></div><div><dt>Licence</dt><dd>GPL-3.0-or-later</dd></div></dl></div>
-  <section id="toolkit" class="shell section">
-    <h2>Disc in, remaster out.</h2>
-    <p class="lead">This is the route my own Halo 2 disc takes, in four steps.</p>
+    <figure class="viewer">
+      <div class="art"><canvas id="disc" width="600" height="490" role="img" aria-label="The disc printed in characters, shaded like its reflective surface">A disc printed in characters taken from RRL’s own commands.</canvas></div>
+      <figcaption><span class="caption">The disc, printed in RRL’s own commands</span><div class="switch" role="group" aria-label="Disc view"><button type="button" aria-pressed="true" data-mode="surface">Surface</button><button type="button" aria-pressed="false" data-mode="mesh">Mesh</button></div></figcaption>
+    </figure>
+  </div></section>
+
+  <section id="toolkit" class="toolkit"><div class="container">
+    <div class="head"><h2>Disc in, remaster out.</h2><p class="lead">This is the route my own disc takes, in four steps.</p></div>
     <div class="workflow">
       <div class="steps"><button type="button" data-step="0" aria-pressed="true">Inspect</button><button type="button" data-step="1" aria-pressed="false">Extract</button><button type="button" data-step="2" aria-pressed="false">Enhance</button><button type="button" data-step="3" aria-pressed="false">Rebuild</button></div>
       <article id="stage" aria-live="polite"><h3>Identify your source</h3><p>Start with a disc image you dumped yourself. RRL hashes it, reads its layout, maps and tags, and never writes to it.</p><code>uv run rrl inspect 1</code></article>
     </div>
-  </section>
-  <section id="setup" class="setup"><div class="shell install"><div><h2>Quick start</h2><p class="lead">You need Git, uv and Python 3.12 or newer. Clone it and run the environment check. You don't need a disc for this part.</p><a class="guide" href="https://github.com/UsmaNaman/RenegadeRemasterLab#readme">Read the full walkthrough</a></div>
-    <div class="terminal"><div class="terminal-head"><span>⌁ &nbsp; Terminal</span><button type="button" id="copy">Copy commands</button></div><pre><code id="commands">git clone https://github.com/UsmaNaman/RenegadeRemasterLab.git
-cd RenegadeRemasterLab
-uv sync
-uv run rrl doctor</code></pre><p id="copy-status" role="status"></p></div>
-    </div></section>
+  </div></section>
+
+  <section class="facts" aria-labelledby="facts-title"><div class="container facts-grid">
+    <h2 id="facts-title">Release, target, platform, licence.</h2>
+    <dl>
+      <div><dt>Release</dt><dd>v0.1.0a4, an alpha</dd></div>
+      <div><dt>First target</dt><dd>Original Xbox</dd></div>
+      <div><dt>Development platform</dt><dd>Apple Silicon</dd></div>
+      <div><dt>Licence</dt><dd>GPL-3.0-or-later</dd></div>
+    </dl>
+  </div></section>
+
+  <section id="setup" class="setup"><div class="container install">
+    <div><h2>Quick start</h2><p class="lead">You need Git, uv and Python 3.12 or newer. Clone it and run the environment check. You don’t need a disc for this part.</p><a class="guide" href="https://github.com/UsmaNaman/RenegadeRemasterLab#readme">Read the full walkthrough</a></div>
+    <div class="well"><div class="well-head"><button type="button" id="copy" class="btn btn--secondary">Copy commands</button></div><pre><code id="commands"><span>git clone https://github.com/UsmaNaman/RenegadeRemasterLab.git</span>
+<span>cd RenegadeRemasterLab</span>
+<span>uv sync</span>
+<span>uv run rrl doctor</span></code></pre><p id="copy-status" role="status"></p></div>
+  </div></section>
 </main>
-<footer class="shell foot"><span>Renegade Remaster Lab</span><a href="https://github.com/UsmaNaman/RenegadeRemasterLab/blob/HEAD/LEGAL.md">Project policy</a></footer>
+<footer class="foot"><div class="container foot-bar"><span>Renegade Remaster Lab</span><a href="https://github.com/UsmaNaman/RenegadeRemasterLab/blob/HEAD/LEGAL.md">Project policy</a></div></footer>
 </body></html>

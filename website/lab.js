@@ -1,66 +1,40 @@
-// Draw the study from geometry so both views share the same disc and camera.
+// Print the disc as a grid of characters taken from RRL's own commands, so both views share
+// one geometry and the picture is made of the product's text.
 const canvas = document.querySelector("#disc");
 const ctx = canvas.getContext("2d");
 const tau = Math.PI * 2;
+const text = "uv run rrl inspect 1   uv run rrl extract 1 --only textures   uv run rrl upscale 1   uv run rrl pack build 1   ";
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let view = "surface";
+let reveal = calm.matches ? 1 : 0;
 
-function surfaceTexture() {
-  const size = 920;
-  const plate = document.createElement("canvas");
-  plate.width = plate.height = size;
-  const paint = plate.getContext("2d");
-  const pixels = paint.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = (2 * x + 1) / size - 1;
-      const v = (2 * y + 1) / size - 1;
-      const radius = Math.hypot(u, v);
-      if (radius > 1 || radius < 0.118) continue;
-      const angle = Math.atan2(v, u);
-      const reflection = Math.cos(2 * angle - 0.55 + radius * 0.15);
-      const sheen = 0.5 + 0.5 * reflection;
-      let metal = 54 + 170 * Math.pow(sheen, 0.62);
-      metal += 16 * Math.sin(angle * 4 + 1.3) + 12 * Math.sin(angle * 10 + radius * 0.9);
-      const spectral = Math.pow(0.5 + 0.5 * Math.cos(2 * angle + 1.36), 7);
-      const phase = angle * 12.8 + radius * 2.4;
-      const groove = 4 * Math.sin(radius * 950) + 2 * Math.sin(radius * 348);
-      const grain = 3 * Math.sin(x * 29 + y * 57) * Math.cos(x * 13 - y * 23);
-      let rgb = [metal + 4, metal + 6, metal + 1].map((value, i) =>
-        value + spectral * 65 * Math.cos(phase - i * 2.09) + groove + grain);
-      if (radius > 0.985) rgb = rgb.map(v => 43 + v * 0.78);
-      if (radius > 0.248 && radius < 0.3) rgb = rgb.map(v => v * 0.6 + 13);
-      if (radius < 0.248) {
-        const hub = 64 + sheen * 66 + 23 * Math.sin(radius * 215);
-        rgb = [hub, hub + 5, hub + 2];
-      }
-      const offset = 4 * (y * size + x);
-      pixels.data.set([...rgb, 255], offset);
-    }
-  }
-  paint.putImageData(pixels, 0, 0);
-  return plate;
-}
-const texture = ctx && surfaceTexture();
-
-function ring(radius, colour, width) {
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, tau);
-  ctx.strokeStyle = colour;
-  ctx.lineWidth = width;
-  ctx.stroke();
+function palette() {
+  const style = getComputedStyle(document.documentElement);
+  return Array.from({ length: 8 }, (_, i) => style.getPropertyValue(`--glyph-${i}`).trim());
 }
 
-function lettering(label, radius, start) {
-  ctx.font = 'bold 8px Menlo, monospace';
-  ctx.fillStyle = 'rgba(22, 29, 23, .78)';
-  for (const char of label) {
-    ctx.save();
-    ctx.rotate(start);
-    ctx.translate(0, -radius);
-    ctx.fillText(char, 0, 0);
-    ctx.restore();
-    start += 0.047;
-  }
+// Brightness 0..1 at a point on the disc (u, v in disc radii), or -1 off the disc.
+function surface(u, v) {
+  const radius = Math.hypot(u, v);
+  if (radius > 1 || radius < 0.118) return -1;
+  const angle = Math.atan2(v, u);
+  const sheen = 0.5 + 0.5 * Math.cos(2 * angle - 0.55 + radius * 0.15);
+  const spectral = Math.pow(0.5 + 0.5 * Math.cos(2 * angle + 1.36), 7);
+  let light = 0.22 + 0.62 * Math.pow(sheen, 0.62) + 0.25 * spectral + 0.05 * Math.sin(radius * 140);
+  if (radius > 0.97) light = 0.95;
+  if (radius > 0.248 && radius < 0.3) light *= 0.35;
+  if (radius < 0.248) light = 0.3 + 0.3 * sheen;
+  return Math.min(1, Math.max(0, light));
+}
+
+function mesh(u, v) {
+  const radius = Math.hypot(u, v);
+  if (radius > 1.01 || radius < 0.118) return -1;
+  if (radius > 0.97) return 1;
+  const ring = Math.abs((radius * 28) % 1 - 0.5) > 0.38;
+  const spoke = Math.abs(((Math.atan2(v, u) / tau) * 48) % 1 - 0.5) > 0.42;
+  if (ring) return Math.round(radius * 28) % 3 === 0 ? 0.85 : 0.5;
+  return spoke ? 0.35 : 0;
 }
 
 function renderDisc() {
@@ -69,59 +43,58 @@ function renderDisc() {
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(rect.width * ratio);
   canvas.height = Math.round(rect.height * ratio);
-  const scale = Math.min(rect.width / 510, rect.height / 422);
-  ctx.setTransform(ratio * scale, 0, 0, ratio * scale, canvas.width * 0.51, canvas.height * 0.515);
-  ctx.rotate(-0.55);
-  ctx.scale(1, 0.76);
-  if (view === "surface") {
-    ctx.save();
-    ctx.shadowColor = "#0009";
-    ctx.shadowBlur = 22 * scale;
-    ctx.shadowOffsetY = 19 * scale;
-    ring(142, "#222820", 105);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(-1.7, 3);
-    ring(195, "#828a7e", 4);
-    ctx.restore();
-    ctx.drawImage(texture, -197, -197, 394, 394);
-    ring(196, "#e7e9d4aa", 0.8);
-    ring(190, "#333d344d", 1.1);
-    ring(59, "#f6f5e188", 1.3);
-    ring(48, "#323c35", 1.8);
-    ring(24, "#e9ecda", 1.4);
-    lettering("RENEGADE REMASTER LAB   /   OPTICAL MEDIA STUDY", 181, -1.38);
-    ctx.save();
-    ctx.translate(-15, 115);
-    ctx.rotate(0.24);
-    ctx.fillStyle = "#20251fec";
-    ctx.font = "italic 900 37px Arial, sans-serif";
-    ctx.fillText("RRL", -33, 0);
-    for (let x = -29; x < 33; x += 3) {
-      ctx.fillRect(x, 8, 1 + ((x + 30) % 3) * 0.45, 7);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const colours = palette();
+  const cell = Math.max(4, rect.width / 120);
+  const tall = cell * 1.85;
+  const cols = Math.floor(rect.width / cell);
+  const rows = Math.floor(rect.height / tall);
+  const shown = Math.ceil(rows * reveal);
+  const disc = Math.min(rect.width * 0.5, rect.height * 0.62);
+  const tilt = -0.55, cos = Math.cos(tilt), sin = Math.sin(tilt);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  let n = 0;
+  for (let row = 0; row < shown; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = (col + 0.5) * cell - rect.width / 2;
+      const y = (row + 0.5) * tall - rect.height / 2;
+      // undo the tilt and the foreshortening the old drawing used
+      const u = (x * cos + y * sin) / disc;
+      const v = (-x * sin + y * cos) / (disc * 0.76);
+      const light = view === "surface" ? surface(u, v) : mesh(u, v);
+      // lift the mid-tones so the disc reads as a solid object, not a scatter of dots
+      const level = light < 0 ? 0 : Math.max(1, Math.round(Math.pow(light, 0.55) * 8));
+      if (level === 0) continue;
+      const size = level <= 3 ? tall * 0.62 * 0.62 : tall * 0.62;
+      ctx.font = `500 ${size}px "Martian Mono", ui-monospace, monospace`;
+      // a space in the commands leaves its cell dark, so the words stay readable
+      const char = text[n++ % text.length];
+      if (char === " ") continue;
+      ctx.fillStyle = colours[level - 1];
+      ctx.fillText(char, (col + 0.5) * cell, (row + 0.5) * tall);
     }
-    ctx.restore();
-  } else {
-    for (let r = 25; r < 198; r += 7) ring(r, r % 3 === 0 ? "#b0ef80" : "#638660", 0.85);
-    for (let i = 0; i < 100; i++) {
-      const angle = i * tau / 100;
-      ctx.beginPath();
-      ctx.moveTo(25 * Math.cos(angle), 25 * Math.sin(angle));
-      ctx.lineTo(197 * Math.cos(angle), 197 * Math.sin(angle));
-      ctx.strokeStyle = "#82a576";
-      ctx.lineWidth = 0.65;
-      ctx.stroke();
-    }
-    ring(197, "#d2faaa", 1.4);
   }
 }
+
+// Resolve the print row by row once, over about 1.2 s; reduced motion shows it whole.
+function grow(start) {
+  return now => {
+    reveal = Math.min(1, (now - start) / 1200);
+    renderDisc();
+    if (reveal < 1) requestAnimationFrame(grow(start));
+  };
+}
+if (reveal < 1) requestAnimationFrame(now => grow(now)(now));
+document.fonts && document.fonts.ready.then(renderDisc);
+
 document.querySelectorAll("[data-mode]").forEach(button => {
   button.addEventListener("click", () => {
     view = button.dataset.mode;
     document.querySelectorAll("[data-mode]").forEach(option =>
       option.setAttribute("aria-pressed", String(option === button)));
     canvas.setAttribute("aria-label", view === "surface" ?
-      "Illustrated optical disc with a reflective surface" : "Wireframe showing the disc geometry");
+      "The disc printed in characters, shaded like its reflective surface" : "The disc's rings and spokes printed in characters");
     renderDisc();
   });
 });

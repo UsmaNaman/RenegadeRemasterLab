@@ -1,0 +1,27 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "page",
+  "shape": "custom: switcher, rows, split close",
+  "theme": "terminal",
+  "axes": "dark/mono/chromatic-green",
+  "hero": "Settled",
+  "nav": "edge-aligned",
+  "footer": "colophon",
+  "imagery": "the product: glyph print of the disc",
+  "photos": [],
+  "entry": "switcher",
+  "fingerprint": "settled/switcher/rows/split/colophon",
+  "sections": [
+   "hero",
+   "switcher",
+   "rows",
+   "split"
+  ],
+  "signature": "the disc printed in RRL commands",
+  "waived": [],
+  "prompt": "an open-source command-line toolkit that extracts, upscales and repacks textures from a game disc you own",
+  "date": "2026-12-09"
+ }
+]

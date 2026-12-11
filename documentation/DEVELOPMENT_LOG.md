@@ -2,6 +2,23 @@
 
 Newest first. Each entry covers what was done, what was decided, and what is next.
 
+## 2026-12-11: scopes work with Metal fast-math on (lead)
+- Owner asked for working scopes without turning fast-math off. Try 1: MoltenVK "on demand" (`=2`) plus
+  `SignedZeroInfNanPreserve` on fragment shaders. MoltenVK 1.4.2 honours it (fragment shaders compile in
+  safe maths mode), but both scopes stayed broken: the vertex shaders' depth varying still differed between
+  passes.
+- Fix, xemu patch 0109 (`f036f75`, branch `texture-pack`): `invariant gl_Position` in vertex shaders
+  (MoltenVK sets `preserveInvariance`) and, on the no-geometry-shader path, fragment depth from
+  `gl_FragCoord` (`z * clipRange.y`, or `w` for w-buffering) instead of `vtxPosNP`. Default is fast-math
+  on (`=1`); a user value wins.
+- Check: owner confirmed battle rifle and sniper scopes by eye and a steady play session. Frame times at the
+  Cairo Station start, last 1800 flips: new build 1st run p95 61.4 ms, max 215 ms (cold Metal shader cache);
+  2nd run p95 34.1 ms, max 37.7 ms; old app (fast-math off) p95 35.2 ms, max 37.2 ms.
+- Installed as `~/Applications/xemu-vulkan-dev.app`; previous app kept as `xemu-vulkan-dev.bak-20261211.app`.
+  Same MoltenVK dylib, one rpath, valid signature. The Desktop launcher, `h2.sh` and `h2_play_session.sh` no
+  longer set `MVK_CONFIG_FAST_MATH_ENABLED`.
+- **Next:** watch other levels for depth faults (decals, overlays) now that every draw takes depth this way.
+
 ## 2026-12-08: v0.1.0a4 published (lead)
 - `scripts/publish.py` squashed master onto public a3 as one commit (`ccdbcbd`, no-reply identity); the audit
   of that commit found nothing. Tag `v0.1.0a4` pushed, and a GitHub pre-release page made from the CHANGELOG

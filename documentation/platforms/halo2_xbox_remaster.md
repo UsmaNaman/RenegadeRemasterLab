@@ -38,8 +38,10 @@ on a live texture dump (`XEMU_TEXTURE_DUMP_DIR`).
 - Widescreen: the EEPROM flag 0x00010000 is honoured. The game renders anamorphic 16:9, and only the HUD is
   stretched, as on hardware. Use `aspect_ratio = '16x9'`; `auto` shows 4:3, because the game never writes
   xemu's widescreen GPIO.
-- Scope darkening needs `MVK_CONFIG_FAST_MATH_ENABLED=0`: Metal fast-math breaks xemu's depth precision on
-  MoltenVK and draws a staircase. No measurable frame-time cost.
+- Scope darkening (battle rifle, sniper) needs depth that matches exactly between passes. Metal fast-math
+  broke that and drew a staircase. Patch 0108 turned fast-math off; patch 0109 takes depth from an
+  invariant `gl_Position` instead, so fast-math stays on. Frame times equal or better once Metal's shader
+  cache is warm; the first run of a new build hitches while shaders compile.
 - Owner play session (10 min, Cairo Station): no visual faults found across 31 sampled frames.
 - Pack v11 (2026-12-08, owner, controller): battle rifle scope and cube-map reflections look right; no seams.
 

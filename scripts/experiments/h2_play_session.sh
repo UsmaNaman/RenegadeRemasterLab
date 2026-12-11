@@ -14,7 +14,6 @@ cp "$TOML" "$out/xemu.toml.backup"
 echo "pack: ${1:-none}" > "$out/session.txt"
 
 export XEMU_FRAME_LOG="$out/frames.txt"
-export MVK_CONFIG_FAST_MATH_ENABLED=0  # Metal fast-math breaks xemu depth precision (H2 scope)
 if [ -n "${1:-}" ]; then export XEMU_TEXTURE_PACK_DIR="$1"; fi
 
 # Game audio comes from BlackHole, which only hears sound while the system output is a

@@ -16,6 +16,7 @@ builds only support OpenGL, and Apple's OpenGL renders Halo 2 badly.
 | `0106-texture-pack-linear.patch` | `0105` (branch `texture-pack`) | Pack replacement for linear (rect) textures: rect coordinates scaled by the replacement size, mipmaps enabled. HUD, crosshairs and menu art (brief C17) |
 | `0107-texture-pack-cube.patch` | `0106` (branch `texture-pack`) | Pack replacement for cube maps: header plus six face-major mip chains, one array layer per face (brief C20) |
 | `0108-moltenvk-fast-math-off.patch` | `0107` (branch `texture-pack`) | MoltenVK fast-math off by default on macOS (a user-set `MVK_CONFIG_FAST_MATH_ENABLED` wins): fast-math ignores `precise` depth maths and broke Halo 2's scope darkening |
+| `0109-invariant-depth-fast-math-on.patch` | `0108` (branch `texture-pack`) | Supersedes 0108's workaround: `invariant gl_Position` and fragment depth from `gl_FragCoord` (no-geometry-shader path, macOS), so fast-math is back on by default |
 
 To apply it to a clean xemu checkout:
 

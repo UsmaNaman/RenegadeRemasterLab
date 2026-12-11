@@ -1,0 +1,94 @@
+From f036f75d2271e67ac1de7af2714fda212dcd30d3 Mon Sep 17 00:00:00 2001
+From: Usman Akram <102724070+UsmaNaman@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 19:42:02 +0000
+Subject: [PATCH] nv2a/vk: depth from invariant gl_Position, fast-math back on
+ (macOS)
+
+Metal fast-math compiles each shader differently, so a depth varying could
+differ between two passes over the same geometry and an equal-depth pass
+failed (Halo 2 battle rifle and sniper scope darkening). gl_Position is now
+invariant (MoltenVK sets preserveInvariance) and the fragment shader takes
+depth from gl_FragCoord, so fast-math can stay on. A user-set
+MVK_CONFIG_FAST_MATH_ENABLED still wins.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hw/xbox/nv2a/pgraph/glsl/psh.c    | 18 ++++++++++++++----
+ hw/xbox/nv2a/pgraph/glsl/vsh.c    |  8 ++++++++
+ hw/xbox/nv2a/pgraph/vk/instance.c |  7 ++++---
+ 3 files changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/hw/xbox/nv2a/pgraph/glsl/psh.c b/hw/xbox/nv2a/pgraph/glsl/psh.c
+index 276e5e8..65f52bb 100644
+--- a/hw/xbox/nv2a/pgraph/glsl/psh.c
++++ b/hw/xbox/nv2a/pgraph/glsl/psh.c
+@@ -1000,15 +1000,25 @@ static MString* psh_convert(struct PixelShader *ps)
+     if (ps->opts.no_geom) {
+         /* Derivatives must be taken before any discard below. The depth
+          * plane is linear in screen space: z, or 1/w when z_perspective. */
+-        mstring_append_fmt(
++#ifdef __APPLE__
++        /* Take depth from the rasterizer, fed by the invariant gl_Position
++         * (vsh.c): a varying can differ between shaders under Metal
++         * fast-math and break equal-depth passes (Halo 2 scopes).
++         * FragCoord.z = vtxPos.z / clipRange.y, FragCoord.w = 1 / vtxPos.w. */
++        mstring_append(clip, ps->state->z_perspective
++                                 ? "precise float zsrc = gl_FragCoord.w;\n"
++                                 : "precise float zsrc = gl_FragCoord.z * clipRange.y;\n");
++#else
++        mstring_append_fmt(clip, "precise float zsrc = vtxPosNP.%c;\n",
++                           ps->state->z_perspective ? 'w' : 'z');
++#endif
++        mstring_append(
+             clip,
+-            "precise float zsrc = vtxPosNP.%c;\n"
+             "vec2 zgrad = vec2(dFdx(zsrc), dFdy(zsrc)) * surfaceScale;\n"
+             "float tri_mz = max(abs(zgrad.x), abs(zgrad.y));\n"
+             "if (isnan(tri_mz) || isinf(tri_mz)) {\n"
+             "  tri_mz = 0.0;\n"
+-            "}\n",
+-            ps->state->z_perspective ? 'w' : 'z');
++            "}\n");
+     } else {
+         mstring_append(clip, "float tri_mz = triMZ;\n");
+     }
+diff --git a/hw/xbox/nv2a/pgraph/glsl/vsh.c b/hw/xbox/nv2a/pgraph/glsl/vsh.c
+index b4dfa16..b5e78da 100644
+--- a/hw/xbox/nv2a/pgraph/glsl/vsh.c
++++ b/hw/xbox/nv2a/pgraph/glsl/vsh.c
+@@ -453,6 +453,14 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
+     MString *output =
+         mstring_from_fmt("#version %d\n\n", opts.vulkan ? 450 : 400);
+ 
++#ifdef __APPLE__
++    /* Depth comes from gl_FragCoord (psh.c), so positions must match bit for
++     * bit across shaders even under Metal fast-math (preserveInvariance). */
++    if (opts.vulkan) {
++        mstring_append(output, "invariant gl_Position;\n\n");
++    }
++#endif
++
+     if (opts.vulkan) {
+         // FIXME: Optimize uniforms
+         if (num_uniform_attrs > 0 &&
+diff --git a/hw/xbox/nv2a/pgraph/vk/instance.c b/hw/xbox/nv2a/pgraph/vk/instance.c
+index 295064b..1d5db86 100644
+--- a/hw/xbox/nv2a/pgraph/vk/instance.c
++++ b/hw/xbox/nv2a/pgraph/vk/instance.c
+@@ -201,9 +201,10 @@ static bool create_instance(PGRAPHState *pg, Error **errp)
+     VkResult result;
+ 
+ #ifdef __APPLE__
+-    /* Metal fast-math ignores `precise`, so passes disagree on depth and
+-     * equal-depth passes fail (Halo 2 scope staircase). A user value wins. */
+-    g_setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", FALSE);
++    /* Fast-math on: depth no longer depends on fragile shader maths, since
++     * it comes from an invariant gl_Position (vsh.c, psh.c). A user value
++     * wins. */
++    g_setenv("MVK_CONFIG_FAST_MATH_ENABLED", "1", FALSE);
+     result = init_volk_apple();
+ #else
+     result = volkInitialize();
+-- 
+2.56.1
+

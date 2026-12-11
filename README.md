@@ -144,8 +144,8 @@ pack while you play your original, untouched disc image. Build xemu with the
    XEMU_TEXTURE_PACK_DIR="$PACK" "$XEMU"
    ```
 
-   On macOS, also set `MVK_CONFIG_FAST_MATH_ENABLED=0` if your build doesn't include xemu patch
-   0108. Without it, Metal's fast-math breaks the battle rifle scope.
+   On macOS, also set `MVK_CONFIG_FAST_MATH_ENABLED=0` if your build includes neither xemu patch
+   0108 nor 0109. Without it, Metal's fast-math breaks the battle rifle scope.
 
 4. **Optional:** check how much of a scene the pack covers. Quit xemu, launch it again with an
    empty dump folder, play the scene, quit, and compare.

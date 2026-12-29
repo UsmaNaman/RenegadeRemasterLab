@@ -2,6 +2,11 @@
 
 Newest first. Each entry covers what was done, what was decided, and what is next.
 
+## 2026-12-29: CLAUDE.md and PLATFORM_SUPPORT.md brought up to date (lead)
+- CLAUDE.md now says RRL is a public alpha, how `master` reaches `main`, and which xemu app loads texture packs.
+- PLATFORM_SUPPORT.md now matches the README, adapters and this log for Halo 2, PS1, PS2 and Xbox 360.
+- Docs only; claims were checked against the repo, and nothing was re-tested in an emulator.
+
 ## 2026-12-11: scopes work with Metal fast-math on (lead)
 - Owner asked for working scopes without turning fast-math off. Try 1: MoltenVK "on demand" (`=2`) plus
   `SignedZeroInfNanPreserve` on fragment shaders. MoltenVK 1.4.2 honours it (fragment shaders compile in

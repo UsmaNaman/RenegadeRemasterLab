@@ -1,8 +1,9 @@
 # CLAUDE.md: Renegade Remaster Lab (RRL)
 
 **PRESERVE. ENHANCE. REIMAGINE.** A modular toolkit for preserving, analysing, enhancing and remastering
-video games the owner legally owns. Developed privately for now; open source (GPL-3.0-or-later) once the
-foundation is stable.
+video games the owner legally owns. Open source (GPL-3.0-or-later) and in public alpha since 2026-11-19.
+Day-to-day work happens on the owner's private local `master`. `scripts/publish.py` audits it and publishes
+it to the public `main` as squashed commits.
 
 ## Current phase
 **Phases 2-3: Halo 2 on the owner's Mac** (Phase 1 done 2026-11-15). Status and history live in `documentation/DEVELOPMENT_LOG.md`.
@@ -14,7 +15,9 @@ Roadmap: `ROADMAP.md`. Read both at the start of every session.
 - Commands: `uv sync`, `uv run pytest`, `uv run ruff check src tests`, `uv run ruff format src tests`,
   `uv run mypy`, `uv run rrl doctor`.
 - Emulator for original Xbox: the owner's **custom Vulkan/MoltenVK xemu** at `~/Applications/xemu-vulkan.app`.
-  - Source is in `~/Coding/xemu-vulkan`, branch `mac-vulkan`. The patch set is mirrored in `patches/xemu/`.
+  - Texture packs need the separate `~/Applications/xemu-vulkan-dev.app`, built from branch `texture-pack`.
+  - Source is in `~/Coding/xemu-vulkan`; the everyday app is branch `mac-vulkan`. The patch set is mirrored
+    in `patches/xemu/`.
   - Never launch stock `/Applications/xemu.app` silently: it rewrites `xemu.toml` and drops the
     `renderer = 'VULKAN'` setting.
 
